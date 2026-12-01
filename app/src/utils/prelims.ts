@@ -2,7 +2,7 @@ import type { PrelimsFilters, PrelimsResponse, PrelimsSession, PrelimsWorkspace,
 import { uid } from "./date";
 import { makeAttempt, newDraft, type PYQQuestion } from "./pyq";
 import { examOccurrences, matchesExam } from "./exams";
-import { matchesSubject, questionTopics } from "./questionCollections";
+import { matchesSubject, questionSubjects, questionTopics } from "./questionCollections";
 
 export const emptyFilters = (): PrelimsFilters => ({ paper: "", subject: "", topic: "", subtopic: "", difficulty: "", status: "", query: "", year: "", examGroup: "", state: "", exam: "", examStage: "" });
 export const emptyPrelims = (): PrelimsWorkspace => ({ filters: emptyFilters(), bookmarks: [], review: [] });
@@ -58,6 +58,23 @@ export function filterQuestions(bank: PYQQuestion[], f: PrelimsFilters, latest: 
     return terms.every(t => [q.year, q.paper, q.number, ...questionSubjectsForSearch(q), q.subtopic, q.sourceFile, ...(q.examOccurrences || []).flatMap(e => [e.label, e.name, e.state, e.year]), q.question, ...Object.values(q.options), ...(q.blocks || []).flatMap(b => [b.text || "", ...(b.items || []), ...(b.rows || []).flat()]), ...(q.sourceVariants || []).flatMap(copy => [copy.sourceFile, copy.number, copy.sourceTitle, copy.question])].join(" ").toLowerCase().includes(t));
   });
 }
+
+export function revisionQuestionFilters(bank: PYQQuestion[], subject: Subject, topic: string, examGroup: string, phase: string): PrelimsFilters {
+  const normalize = (label: string) => label.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  const examStage = subject.stage === "CSAT" ? "CSAT" : phase;
+  const base = { ...emptyFilters(), examGroup, examStage };
+  const scoped = bank.filter(q => matchesExam(q, base));
+  const subjects = [...new Set(scoped.flatMap(questionSubjects))];
+  const name = normalize(subject.name);
+  const matching = subjects.filter(label => normalize(label).startsWith(`${name} `));
+  base.subject = subjects.find(label => normalize(label) === name) ?? (matching.length === 1 ? matching[0] : "");
+  const available = scoped.filter(q => matchesSubject(q, base.subject));
+  const exactTopic = available.flatMap(q => questionTopics(q, base.subject)).find(label => normalize(label) === normalize(topic));
+  if (exactTopic) return { ...base, topic: exactTopic };
+  const search = { ...base, query: topic };
+  return filterQuestions(available, search, new Map(), [], []).length ? search : base;
+}
+
 const questionSubjectsForSearch = (q: PYQQuestion) => (q.subjectMemberships || [{ subject: q.subject, topic: q.topic }]).flatMap(m => [m.subject, m.topic]);
 export function shuffled<T>(items: T[]): T[] {
   const result = [...items]; for (let i = result.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [result[i], result[j]] = [result[j], result[i]]; } return result;

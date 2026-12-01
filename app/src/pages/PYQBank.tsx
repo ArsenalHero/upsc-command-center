@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { Bookmark, BookOpen, ChevronLeft, ChevronRight, Clock3, Download, Flag, Pause, Play, RotateCcw, Target, CheckCircle2, BarChart3 } from "lucide-react";
 import { useData } from "../hooks/useData";
 import { useAuth } from "../hooks/useAuth";
@@ -8,7 +8,7 @@ import { exportCSV, exportJSON } from "../services/export";
 import type { PrelimsFilters, PrelimsResponse, PrelimsSession, PrelimsWorkspace, PYQRecord } from "../types";
 import { errorTypes } from "../types";
 import { ActiveTimer, attemptStats, formatSeconds, latestAttempts, type PYQQuestion } from "../utils/pyq";
-import { emptyFilters, emptyPrelims, emptyResponse, filterQuestions, keySnapshot, responseAttempt, sessionReport, shuffled, startSession } from "../utils/prelims";
+import { emptyFilters, emptyPrelims, emptyResponse, filterQuestions, keySnapshot, responseAttempt, revisionQuestionFilters, sessionReport, shuffled, startSession } from "../utils/prelims";
 import { originalBank, questionBank as bank, questionById as byId, canonicalQuestionId, canonicalRecords, latestBankAttempts } from "../data/questionBank";
 import { examGroups, examOccurrences, matchesExam, questionLabel, selectedExam } from "../utils/exams";
 import { matchesSubject, questionSubjects, questionTopics } from "../utils/questionCollections";
@@ -51,15 +51,21 @@ export default function PYQBank({ collectionSwitch }: { collectionSwitch?: React
   const [params, setParams] = useSearchParams();
   const sections: Record<string, string> = { browse: "Browse", explanations: "Explanations", papers: "Full papers", revision: "Revision", performance: "Performance", history: "History" };
   const tab = sections[params.get("section") || "browse"] || "Browse";
+  const focus = tab === "Browse" ? data.topics.find(t => t.id === params.get("revision")) : undefined;
+  const focusSubject = focus && data.subjects.find(s => s.id === focus.subjectId);
+  const examGroup = data.settings.examType || "UPSC CSE", phase = data.revisionPlan?.phase || "Prelims";
+  const focusFilters = useMemo(() => focus && focusSubject ? revisionQuestionFilters(bank, focusSubject, focus.name, examGroup, phase) : undefined,
+    [focus, focusSubject, examGroup, phase]);
   const setTab = (label: string) => {
     if (label === tab) return;
     const next = new URLSearchParams(params), key = Object.keys(sections).find(key => sections[key] === label) || "browse";
+    next.delete("revision");
     if (key === "browse") next.delete("section"); else next.set("section", key);
     setParams(next);
     setPage(0);
   };
   const stored = useMemo(() => data.prelims || emptyPrelims(), [data.prelims]);
-  const w = useMemo(() => ({ ...stored, bookmarks: [...new Set(stored.bookmarks.map(canonicalQuestionId))], review: [...new Set(stored.review.map(canonicalQuestionId))] }), [stored]), f = w.filters;
+  const w = useMemo(() => ({ ...stored, bookmarks: [...new Set(stored.bookmarks.map(canonicalQuestionId))], review: [...new Set(stored.review.map(canonicalQuestionId))] }), [stored]), f = focusFilters ?? w.filters;
   const [page, setPage] = useState(0), [active, setActive] = useState(false), [report, setReport] = useState<PrelimsSession>(), [timed, setTimed] = useState(true), [startHint, setStartHint] = useState(""), [explanationFilter, setExplanationFilter] = useState("");
   const [preview, setPreview] = useState<PYQQuestion>();
   const latest = useMemo(() => latestBankAttempts(data.pyqs), [data.pyqs]);
@@ -67,15 +73,25 @@ export default function PYQBank({ collectionSwitch }: { collectionSwitch?: React
   const collection = useMemo(() => bank.filter(q => matchesExam(q, f) && matchesSubject(q, f.subject)), [f]);
   const collectionIds = useMemo(() => new Set(collection.map(q => q.id)), [collection]);
   const records = useMemo(() => canonicalRecords(data.pyqs.filter(p => p.attempt && collectionIds.has(canonicalQuestionId(p.attempt.questionId)))), [data.pyqs, collectionIds]), stats = useMemo(() => attemptStats(records), [records]);
+  const applyFilters = (filters: PrelimsFilters) => {
+    if (!savePrelims({ ...w, filters })) return false;
+    if (params.has("revision")) {
+      const nextParams = new URLSearchParams(params);
+      nextParams.delete("revision");
+      setParams(nextParams, { replace: true });
+    }
+    setPage(0);
+    return true;
+  };
   const change = (k: keyof PrelimsFilters, value: string) => {
     const next = { ...f, [k]: value };
     if (k === "subject") { next.paper = ""; next.topic = ""; next.subtopic = ""; next.query = ""; }
     if (k === "topic") next.subtopic = "";
     if (k === "state") next.exam = "";
-    if (savePrelims({ ...w, filters: next })) setPage(0);
+    applyFilters(next);
   };
   const resetFilters = () => {
-    if (savePrelims({ ...w, filters: { ...emptyFilters(), examGroup: f.examGroup } })) { setExplanationFilter(""); setPage(0); }
+    if (applyFilters({ ...emptyFilters(), examGroup: f.examGroup })) setExplanationFilter("");
   };
   const filterFields: [keyof PrelimsFilters, string][] = [["year", "Year"], ["state", "State"], ["exam", "Exam"], ["examStage", "Stage"], ["paper", "Paper"], ["subject", "Subject"], ["topic", "Topic"], ["subtopic", "Subtopic"], ["difficulty", "Difficulty"], ["status", "Status"], ["query", "Search"]];
   const statusLabels: Record<string, string> = { attempted: "Attempted", unattempted: "Unattempted", correct: "Right", incorrect: "Wrong", skipped: "Skipped", bookmarked: "Bookmarked", review: "Marked for review" };
@@ -84,7 +100,7 @@ export default function PYQBank({ collectionSwitch }: { collectionSwitch?: React
   const filterCount = activeFilters.length + +!!explanationFilter;
   const selectExam = (value: string) => {
     const next = { ...emptyFilters(), subject: f.subject, examGroup: value };
-    if (savePrelims({ ...w, filters: next })) { setPage(0); setTab("Browse"); }
+    if (applyFilters(next)) setTab("Browse");
   };
   const start = (qs: PYQQuestion[], mode: "practice" | "test" = "practice", clock = false, filters = f) => {
     if (!qs.length) return;
@@ -147,6 +163,9 @@ export default function PYQBank({ collectionSwitch }: { collectionSwitch?: React
     />
     <div className="pyq-coverage card"><BookOpen size={26} /><strong>More than 8,000 PYQs</strong></div>
     <p className="pyq-save-note">{guest ? "Guest progress is saved in this browser. Export a backup to keep a separate copy." : "Progress is saved in your personal workspace. Account shows your cloud sync status."}</p>
+    {focus && <section className="card pyq-resume"><div><strong>Revision focus · {focus.name}</strong>
+      <p>{focusFilters?.topic || focusFilters?.query ? "Matching PYQs are selected below." : "Use the subject and search filters to find the closest questions for this topic."}</p>
+    </div><Link className="btn secondary" to="/revision">Back to revision plan</Link></section>}
     {w.session && !w.session.endedAt && <section className="card pyq-resume"><div><strong>Continue your {w.session.mode}</strong><p>Question {w.session.index + 1} of {w.session.questionIds.length}{w.session.deadline ? " · 2-hour deadline continues while away" : " · active timer excludes time away"}</p></div><button className="btn primary" onClick={() => setActive(true)}>Resume {w.session.mode}</button></section>}
     {startHint && <p role="status" className="card">{startHint}</p>}
     <div className="stats-grid four"><DashboardCard title="Questions practised" icon={<Target size={18} />} value={stats.unique} detail={`${stats.total} saved attempts in this collection`} /><DashboardCard title="Right / wrong" icon={<CheckCircle2 size={18} />} tone="green" value={`${stats.correct} / ${stats.incorrect}`} detail={`${stats.skipped} skipped`} /><DashboardCard title="Accuracy" icon={<BarChart3 size={18} />} tone="purple" value={stats.accuracy === null ? "—" : `${number(stats.accuracy)}%`} /><DashboardCard title="Active study time" icon={<Clock3 size={18} />} tone="amber" value={formatSeconds(stats.seconds)} /></div>

@@ -32,6 +32,7 @@ import {
 } from "../components/ui";
 import { RecordTable } from "../components/RecordTable";
 import { TopicDetail } from "../components/TopicDetail";
+import { AdaptiveRevision } from "../components/AdaptiveRevision";
 import { defaultSpacedRepetition, validRepetitionDays, presetReviewDays } from "../utils/revision";
 
 function SpacedRepetition() {
@@ -195,7 +196,7 @@ export default function Revision() {
       <PageHeader
         eyebrow="MAKE KNOWLEDGE LAST"
         title="Revision planner"
-        description="A clear calendar for recall, practice, and the next step toward mastery."
+        description="Plan daily recall and exam practice around your syllabus and books."
         action={
           <button
             className="btn primary"
@@ -211,6 +212,7 @@ export default function Revision() {
           </button>
         }
       />
+      <AdaptiveRevision />
       <div className="stats-grid four">
         <DashboardCard
           title="Overdue revisions"

@@ -1,9 +1,11 @@
 import { validateMechanical } from "../utils/mechanical";
-import type { AppData, Collection, PYQDraft, PrelimsWorkspace, LectureWorkspace, BookWorkspace } from "../types";
+import type { AppData, Collection, PYQDraft, PrelimsWorkspace, LectureWorkspace, BookWorkspace, RevisionPlan, Topic } from "../types";
 import {
   studyTypes,
   errorTypes,
   revisionStages,
+  recallRatings,
+  revisionPracticeKinds,
   topicStatuses,
 } from "../types";
 import { dateKey, parseDate } from "../utils/date";
@@ -586,6 +588,7 @@ export function validateData(input: unknown): AppData {
     );
   if (d.lectures !== undefined) validateLectures(d.lectures, subjects);
   if (d.books !== undefined) validateBooks(d.books, subjects);
+  if (d.revisionPlan !== undefined) validateRevisionPlan(d.revisionPlan, subjects, topics);
   collections.forEach((c) =>
     d[c].forEach((r: any) => {
       if (r.resourceId)
@@ -732,6 +735,54 @@ export function validateLectures(w: LectureWorkspace, subjects: Set<string>): vo
     logs.add(l.id); days.add(`${l.planId}:${l.date}`);
   }
 }
+function validateRevisionPlan(plan: RevisionPlan, subjects: Set<string>, topics: Map<string, Topic>): void {
+  assert(obj(plan) && validDate(plan.startedOn, true) && Number.isInteger(plan.dailyMinutes) &&
+    plan.dailyMinutes >= 30 && plan.dailyMinutes <= 240 && ["Prelims", "Mains"].includes(plan.phase),
+    "Revision planner needs a valid start date, exam phase and daily budget of 30–240 minutes.");
+  const lists = [plan.subjects, plan.topics, plan.reviews, plan.practice];
+  assert(lists.every(list => Array.isArray(list) && list.length <= 100000), "Invalid revision planner records.");
+  const enrolledSubjects = new Set<string>(), enrolledTopics = new Set<string>();
+  const shortText = (value: unknown, length: number) => typeof value === "string" && value.length <= length;
+  for (const subject of plan.subjects) {
+    assert(obj(subject) && subjects.has(subject.subjectId) && !enrolledSubjects.has(subject.subjectId) &&
+      ["running", "completed"].includes(subject.status) && shortText(subject.book, 240) && subject.book.trim() &&
+      (subject.paused === undefined || typeof subject.paused === "boolean"),
+      "Choose a syllabus subject, study status, and book or notes for revision.");
+    enrolledSubjects.add(subject.subjectId);
+  }
+  for (const topic of plan.topics) {
+    const subjectId = obj(topic) ? topics.get(topic.topicId)?.subjectId : undefined;
+    assert(subjectId && enrolledSubjects.has(subjectId) && !enrolledTopics.has(topic.topicId) &&
+      validDate(topic.addedOn) && (topic.book === undefined || shortText(topic.book, 240)) &&
+      (topic.pages === undefined || shortText(topic.pages, 160)) &&
+      (topic.theme === undefined || shortText(topic.theme, 80)) &&
+      (topic.paused === undefined || typeof topic.paused === "boolean"),
+      "Revision planner topics must belong to an enrolled subject and have valid source details.");
+    enrolledTopics.add(topic.topicId);
+  }
+  const dates = new Set<string>(), recallDays = new Set<string>();
+  const validSession = (date: string, minutes: number, gap: string) =>
+    plan.startedOn && validDate(date) && date >= plan.startedOn &&
+    Number.isInteger(minutes) && minutes >= 1 && minutes <= 240 && shortText(gap, 1000);
+  for (const review of plan.reviews) {
+    const key = obj(review) ? JSON.stringify([review.topicId, review.date]) : "";
+    assert(key && validSession(review.date, review.minutes, review.gap) &&
+      enrolledTopics.has(review.topicId) && !recallDays.has(key) && recallRatings.includes(review.rating) &&
+      Number.isInteger(review.interval) && review.interval >= 1 && review.interval <= 90,
+      "Invalid recall history or duplicate topic review on the same day.");
+    recallDays.add(key);
+  }
+  for (const practice of plan.practice) {
+    assert(obj(practice) && validSession(practice.date, practice.minutes, practice.gap) &&
+      !dates.has(practice.date) && revisionPracticeKinds.includes(practice.kind) &&
+      Array.isArray(practice.topicIds) && practice.topicIds.length >= 1 && practice.topicIds.length <= 3 &&
+      new Set(practice.topicIds).size === practice.topicIds.length && practice.topicIds.every(id => enrolledTopics.has(id)) &&
+      (practice.repairTopicId === undefined || enrolledTopics.has(practice.repairTopicId)),
+      "Invalid practice history or duplicate practice on the same day.");
+    dates.add(practice.date);
+  }
+}
+
 export function validateBooks(w: BookWorkspace, subjects: Set<string>): void {
   assert(obj(w) && Array.isArray(w.plans) && Array.isArray(w.logs), "Invalid book workspace.");
   assert(w.plans.length <= 1000 && w.logs.length <= 100000, "Too many book records.");

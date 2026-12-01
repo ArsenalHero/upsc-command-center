@@ -286,6 +286,50 @@ export interface Revision {
   repetitionStep?: number;
   demo?: boolean;
 }
+export const recallRatings = ["forgot", "partial", "recalled", "fluent"] as const;
+export const revisionPracticeKinds = ["pyq", "mixed", "mock"] as const;
+export const defaultRevisionPlanMinutes = 45;
+export type RecallRating = (typeof recallRatings)[number];
+export type RevisionPracticeKind = (typeof revisionPracticeKinds)[number];
+export interface RevisionPlanSubject {
+  subjectId: string;
+  status: "running" | "completed";
+  book: string;
+  paused?: boolean;
+}
+export interface RevisionPlanTopic {
+  topicId: string;
+  addedOn: string;
+  book?: string;
+  pages?: string;
+  theme?: string;
+  paused?: boolean;
+}
+export interface RevisionRecall {
+  topicId: string;
+  date: string;
+  rating: RecallRating;
+  interval: number;
+  minutes: number;
+  gap: string;
+}
+export interface RevisionPractice {
+  kind: RevisionPracticeKind;
+  date: string;
+  topicIds: string[];
+  minutes: number;
+  repairTopicId?: string;
+  gap: string;
+}
+export interface RevisionPlan {
+  startedOn: string;
+  dailyMinutes: number;
+  phase: "Prelims" | "Mains";
+  subjects: RevisionPlanSubject[];
+  topics: RevisionPlanTopic[];
+  reviews: RevisionRecall[];
+  practice: RevisionPractice[];
+}
 export interface Resource {
   id: string;
   name: string;
@@ -373,6 +417,7 @@ export interface AppData {
   mechanical?: import("../utils/mechanical").MechanicalWorkspace;
   lectures?: LectureWorkspace;
   books?: BookWorkspace;
+  revisionPlan?: RevisionPlan;
   schemaVersion: 1;
   settings: Settings;
   subjects: Subject[];
@@ -392,7 +437,7 @@ export interface AppData {
 }
 export type Collection = Exclude<
   keyof AppData,
-  "schemaVersion" | "settings" | "demoDates" | "pyqDraft" | "prelims" | "lectures" | "books" | "mechanical"
+  "schemaVersion" | "settings" | "demoDates" | "pyqDraft" | "prelims" | "lectures" | "books" | "mechanical" | "revisionPlan"
 >;
 export type Entity = AppData[Collection][number];
 export interface PrelimsFilters {

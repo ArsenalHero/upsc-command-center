@@ -20,7 +20,9 @@ import type {
   LectureWorkspace,
   BookWorkspace,
   AppearanceSettings,
+  RevisionPlan,
 } from "../types";
+import { defaultRevisionPlanMinutes } from "../types";
 import {
   LocalStorageRepository,
   type DataRepository,
@@ -66,6 +68,7 @@ interface DataContextValue {
   saveLectures: (workspace: LectureWorkspace) => boolean;
   saveBooks: (workspace: BookWorkspace) => boolean;
   saveMechanical: (workspace: MechanicalWorkspace) => boolean;
+  updateRevisionPlan: (change: (plan: RevisionPlan, workspace: Readonly<AppData>) => void) => boolean;
 }
 const Context = createContext<DataContextValue | null>(null);
 export function DataProvider({
@@ -289,6 +292,14 @@ export function DataProvider({
     if (ok) notify("Book progress saved.");
     return ok;
   }, [commit, notify]);
+  const updateRevisionPlan = useCallback((change: (plan: RevisionPlan, workspace: Readonly<AppData>) => void) =>
+    commit(d => {
+      d.revisionPlan ??= {
+        startedOn: "", dailyMinutes: defaultRevisionPlanMinutes, phase: "Prelims",
+        subjects: [], topics: [], reviews: [], practice: [],
+      };
+      change(d.revisionPlan, d);
+    }, true), [commit]);
   const saveMechanical = useCallback((workspace: MechanicalWorkspace) => {
     try { validateMechanical(workspace); }
     catch (e) { notify((e as Error).message); return false; }
@@ -441,6 +452,7 @@ export function DataProvider({
         saveLectures,
         saveBooks,
         saveMechanical,
+        updateRevisionPlan,
       }}
     >
       {children}
