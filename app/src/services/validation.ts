@@ -741,7 +741,7 @@ function validateRevisionPlan(plan: RevisionPlan, subjects: Set<string>, topics:
     "Revision planner needs a valid start date, exam phase and daily budget of 30–240 minutes.");
   const lists = [plan.subjects, plan.topics, plan.reviews, plan.practice];
   assert(lists.every(list => Array.isArray(list) && list.length <= 100000), "Invalid revision planner records.");
-  const enrolledSubjects = new Set<string>(), enrolledTopics = new Set<string>();
+  const enrolledSubjects = new Set<string>(), enrolledTopics = new Set<string>(), chapters = new Map<string, string>();
   const shortText = (value: unknown, length: number) => typeof value === "string" && value.length <= length;
   for (const subject of plan.subjects) {
     assert(obj(subject) && subjects.has(subject.subjectId) && !enrolledSubjects.has(subject.subjectId) &&
@@ -755,11 +755,17 @@ function validateRevisionPlan(plan: RevisionPlan, subjects: Set<string>, topics:
     assert(subjectId && enrolledSubjects.has(subjectId) && !enrolledTopics.has(topic.topicId) &&
       validDate(topic.addedOn) && (topic.book === undefined || shortText(topic.book, 240)) &&
       (topic.pages === undefined || shortText(topic.pages, 160)) &&
+      (topic.prompt === undefined || shortText(topic.prompt, 1000)) &&
       (topic.theme === undefined || shortText(topic.theme, 80)) &&
+      (topic.isChapter === undefined || topic.isChapter === true) &&
       (topic.paused === undefined || typeof topic.paused === "boolean"),
       "Revision planner topics must belong to an enrolled subject and have valid source details.");
     enrolledTopics.add(topic.topicId);
+    if (topic.isChapter && subjectId) chapters.set(topic.topicId, subjectId);
   }
+  for (const topic of plan.topics) if (topic.chapterId !== undefined)
+    assert(!topic.isChapter && chapters.get(topic.chapterId) === topics.get(topic.topicId)?.subjectId,
+      "A revision topic must belong to a chapter in its subject.");
   const dates = new Set<string>(), recallDays = new Set<string>();
   const validSession = (date: string, minutes: number, gap: string) =>
     plan.startedOn && validDate(date) && date >= plan.startedOn &&

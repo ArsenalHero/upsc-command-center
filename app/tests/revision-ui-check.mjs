@@ -46,7 +46,7 @@ async function custom() {
 }
 async function setInput(el,value) {
   assert.ok(el && !el.disabled); const w=current.w;
-  const prototype = el.tagName === "SELECT" ? w.HTMLSelectElement.prototype : w.HTMLInputElement.prototype;
+  const prototype = el.tagName === "SELECT" ? w.HTMLSelectElement.prototype : el.tagName === "TEXTAREA" ? w.HTMLTextAreaElement.prototype : w.HTMLInputElement.prototype;
   Object.getOwnPropertyDescriptor(prototype,"value").set.call(el,value);
   el.dispatchEvent(new w.Event(el.tagName === "SELECT" ? "change" : "input",{bubbles:true})); await wait();
 }
@@ -170,6 +170,38 @@ try {
   await click("Activity", planner());
   assert.match(planner().textContent, /Forgot.*next recall set/);
   assert.match(planner().textContent, /Retest a guessed question/);
+  current = makeDOM(); doms.push(current.dom); await ready();
+  await click("Set up daily plan", planner());
+  await click("New subject", planner());
+  const field = (title, selector = "input") => [...planner().querySelectorAll("label")]
+    .find(label => label.textContent.trim().startsWith(title))?.querySelector(selector);
+  await setInput(field("Subject name"), "My polity revision");
+  await setInput(field("Book or notes"), "Personal reference");
+  await click("Create subject", planner());
+  await setInput(field("Chapter name"), "Parliamentary procedure");
+  await click("Add chapter", planner());
+  const chapter = inPlanner(".adaptive-chapter");
+  assert.equal(chapter.open, true);
+  await click("Add topics", chapter);
+  await setInput(field("Topic names", "textarea"), "Motions\nQuestions");
+  await click("Save new topics", chapter);
+  assert.match(chapter.textContent, /0 of 2 topics ready/);
+  assert.equal(inPlanner(".adaptive-preferences button").disabled, true);
+  const [chapterSettings, motionsSettings] = chapter.querySelectorAll(".adaptive-topic-source");
+  chapterSettings.querySelector("summary").click(); await wait();
+  await setInput(field("Chapter book"), "Procedure handbook");
+  await setInput(field("Pages or section"), "pp. 15–20");
+  await click("Save chapter details", chapterSettings);
+  motionsSettings.querySelector("summary").click(); await wait();
+  await setInput(motionsSettings.querySelector("textarea"), "Which motion needs notice?");
+  motionsSettings.querySelector('input[type="checkbox"]').click(); await wait();
+  await click("Save topic details", motionsSettings);
+  assert.match(chapter.textContent, /1 of 2 topics ready/);
+  await click("Start daily plan", planner());
+  const recall = planner().querySelector(".adaptive-session:not(.adaptive-practice)");
+  assert.match(recall.textContent, /Motions.*My polity revision · Parliamentary procedure.*Procedure handbook · pp. 15–20/);
+  await click("Start recall for Motions", planner());
+  assert.match(recall.textContent, /Which motion needs notice/);
   validateData(current.data()); assert.deepEqual(messages,[]);
-  console.log("Revision UI passed: manual presets and calendar, adaptive opt-in, both subject tracks, book references, atomic recall saves, practice follow-up, activity and reload.");
+  console.log("Revision UI passed: manual and adaptive scheduling, recall and practice saves, reload, personal subjects, chapters, batch topic entry, inherited references, readiness and recall questions.");
 } finally { for(const dom of doms) dom.window.close(); }

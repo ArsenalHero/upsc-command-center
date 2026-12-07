@@ -25,8 +25,10 @@ export interface PlannedTopic {
   topic: Topic;
   subject: Subject;
   source: RevisionPlanTopic;
+  chapter?: Topic;
   status: RevisionPlanSubject["status"];
   book: string;
+  pages: string;
   firstDue: string;
   due: string;
   minutes: number;
@@ -64,6 +66,7 @@ export function plannedTopics(data: Readonly<AppData>, today: string): PlannedTo
   const subjects = new Map(data.subjects.map(s => [s.id, s]));
   const topics = new Map(data.topics.map(t => [t.id, t]));
   const enrolled = new Map(plan.subjects.map(s => [s.subjectId, s]));
+  const sources = new Map(plan.topics.map(t => [t.topicId, t]));
   const recallHistory = new Map<string, { latest: RevisionRecall; count: number; streak: number }>();
   for (const review of [...plan.reviews].sort((a, b) => a.date.localeCompare(b.date))) {
     if (review.date > today) break;
@@ -84,6 +87,11 @@ export function plannedTopics(data: Readonly<AppData>, today: string): PlannedTo
     const subject = topic && subjects.get(topic.subjectId);
     const choice = subject && enrolled.get(subject.id);
     if (!topic || !subject || !choice || choice.paused || source.paused) return [];
+    const chapter = source.chapterId ? topics.get(source.chapterId) : undefined;
+    const chapterSource = chapter && sources.get(chapter.id);
+    const chapterBook = chapterSource?.book?.trim() || choice.book;
+    const book = source.book?.trim() || chapterBook;
+    const pages = source.pages?.trim() || (book === chapterBook ? chapterSource?.pages?.trim() ?? "" : "");
     const past = recallHistory.get(topic.id);
     const lastReview = past?.latest;
     const followUp = repairs.get(topic.id);
@@ -92,9 +100,9 @@ export function plannedTopics(data: Readonly<AppData>, today: string): PlannedTo
     const spacedDue = lastReview ? addDays(lastReview.date, lastReview.interval) : firstDue;
     const repairDue = repair && addDays(followUp.date, 1);
     return [{
-      topic, subject, source, status: choice.status, book: source.book?.trim() || choice.book,
+      topic, subject, source, chapter, status: choice.status, book, pages,
       firstDue, due: repairDue && repairDue < spacedDue ? repairDue : spacedDue,
-      minutes: repair || (lastReview && !successful(lastReview.rating)) ? 15 : choice.status === "running" ? 10 : 12,
+      minutes: source.isChapter || repair || (lastReview && !successful(lastReview.rating)) ? 15 : choice.status === "running" ? 10 : 12,
       reviews: past?.count ?? 0, streak: repair ? 0 : past?.streak ?? 0, lastReview,
       gap: repair ? followUp.gap || "Retry the missed or guessed question." : lastReview?.gap ?? "",
       repair: !!repair,
@@ -114,6 +122,7 @@ function isExamTopic(topic: PlannedTopic, phase: RevisionPlan["phase"]) {
 }
 
 function affinity(a: PlannedTopic, b: PlannedTopic) {
+  if (a.chapter && a.chapter.id === b.chapter?.id) return 4;
   const aTheme = a.source.theme?.trim().toLowerCase();
   if (aTheme && aTheme === b.source.theme?.trim().toLowerCase()) return 3;
   if (a.topic.parentId && a.topic.parentId === b.topic.parentId) return 2;
@@ -139,20 +148,25 @@ function suggestPractice(
     );
     choices.push({ kind: "pyq", due: nextPractice.pyq, minutes: plan.phase === "Prelims" ? 15 : 20, topics: [ranked[0]], fullLength: false });
   }
-  const ready = topics.filter(t => t.streak >= 2 && t.lastReview!.date < date);
+  const ready = topics.filter(t => !t.source.isChapter && t.streak >= 2 && t.lastReview!.date < date);
   if (ready.length >= 2 && nextPractice.mixed <= date) {
     const lastMixed = (t: PlannedTopic) => lastUsed.get(`mixed:${t.topic.id}`) ?? "";
     ready.sort((a, b) => lastMixed(a).localeCompare(lastMixed(b)) || reviewPriority(a, b));
-    const [first, ...others] = ready;
+    const chapterSizes = new Map<string, number>();
+    for (const { chapter } of ready) if (chapter)
+      chapterSizes.set(chapter.id, (chapterSizes.get(chapter.id) ?? 0) + 1);
+    const first = ready.find(t => t.chapter && (chapterSizes.get(t.chapter.id) ?? 0) > 1 && lastMixed(t) === lastMixed(ready[0])) ?? ready[0];
+    const others = ready.filter(t => t !== first);
     others.sort((a, b) => affinity(first, b) - affinity(first, a) || lastMixed(a).localeCompare(lastMixed(b)));
     const mixed = [first, others[0]];
-    if (others[1] && affinity(first, others[1]) > 0) mixed.push(others[1]);
+    const sameChapter = first.chapter && first.chapter.id === others[0].chapter?.id;
+    if (others[1] && (sameChapter ? first.chapter?.id === others[1].chapter?.id : affinity(first, others[1]) > 0)) mixed.push(others[1]);
     const firstMixedDate = addDays(mixed.reduce((latest, t) => t.lastReview!.date > latest ? t.lastReview!.date : latest, ""), 1);
     choices.push({ kind: "mixed", due: firstMixedDate > nextPractice.mixed ? firstMixedDate : nextPractice.mixed, minutes: 15, topics: mixed, fullLength: false });
   }
   if (examTopics.length && nextPractice.mock <= date) {
     const fullMinutes = plan.phase === "Prelims" ? 150 : 210;
-    const readyCompleted = examTopics.filter(t => t.status === "completed" && t.streak >= 2);
+    const readyCompleted = examTopics.filter(t => !t.source.isChapter && t.status === "completed" && t.streak >= 2);
     const subjectCoverage = new Set(readyCompleted.map(t => t.subject.id));
     const fullLength = plan.dailyMinutes >= fullMinutes && readyCompleted.length >= 3 && subjectCoverage.size >= 2;
     const ranked = [...examTopics].sort((a, b) =>

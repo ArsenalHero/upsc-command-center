@@ -300,8 +300,11 @@ export interface RevisionPlanSubject {
 export interface RevisionPlanTopic {
   topicId: string;
   addedOn: string;
+  isChapter?: true;
+  chapterId?: string;
   book?: string;
   pages?: string;
+  prompt?: string;
   theme?: string;
   paused?: boolean;
 }

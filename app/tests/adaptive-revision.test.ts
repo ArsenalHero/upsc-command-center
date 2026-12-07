@@ -6,6 +6,7 @@ import { buildRevisionWeek, logRevisionSession, plannedTopics } from "../src/uti
 import { addDays } from "../src/utils/date";
 import { questionBank } from "../src/data/questionBank";
 import { emptyFilters, filterQuestions, revisionQuestionFilters } from "../src/utils/prelims";
+import { addRevisionChapter, addRevisionSubject, addRevisionTopics, saveRevisionOutlineItem } from "../src/utils/revisionOutline";
 
 const start = "2026-10-01";
 
@@ -135,4 +136,53 @@ test("PYQ deep links choose a relevant subject and verified exam collection with
   assert.ok(filters.topic || filters.query);
   assert.equal(filters.examGroup, "UPSC CSE");
   assert.equal(stored.year, "2019");
+});
+
+test("personal chapters and bulk topics share a source, and readiness gates their first review", () => {
+  const { data, plan } = fixture();
+  const subjectId = addRevisionSubject(plan, data, "My optional readings", "Mains", "running", "My notes");
+  const chapterId = addRevisionChapter(plan, data, subjectId, "Plans and reforms", start);
+  const details = { name: "Plans and reforms", book: "Chapter reader", pages: "pp. 14–20", prompt: "What changed after the reform?", theme: "", chapterId: "", ready: false };
+  saveRevisionOutlineItem(plan, data, chapterId, start, details);
+
+  assert.throws(() => addRevisionTopics(plan, data, chapterId, "One topic\nOne topic", start, true), /already listed/);
+  assert.equal(data.topics.filter(t => t.parentId === chapterId).length, 0);
+  assert.equal(addRevisionTopics(plan, data, chapterId, "Implementation\n\nEnforcement", start, false), 2);
+  assert.equal(plannedTopics(data, start).filter(t => t.subject.id === subjectId).length, 0);
+  const [implementation, enforcement] = data.topics.filter(t => t.parentId === chapterId);
+  const next = addDays(start, 1);
+  saveRevisionOutlineItem(plan, data, implementation.id, next, { ...details, name: implementation.name, book: "", pages: "", prompt: "Explain the first step", ready: true, chapterId });
+  saveRevisionOutlineItem(plan, data, enforcement.id, next, { ...details, name: enforcement.name, book: "Separate notes", pages: "", ready: true, chapterId });
+  const active = plannedTopics(data, next).filter(t => t.subject.id === subjectId);
+  assert.deepEqual(active.map(t => [t.topic.name, t.chapter?.name, t.book, t.pages, t.firstDue]), [
+    ["Implementation", details.name, "Chapter reader", details.pages, next],
+    ["Enforcement", details.name, "Separate notes", "", next],
+  ]);
+  saveRevisionOutlineItem(plan, data, chapterId, next, { ...details, ready: true });
+  assert.ok(plannedTopics(data, next).some(t => t.source.isChapter && t.topic.id === chapterId && t.minutes === 15));
+  assert.deepEqual(validateData(JSON.parse(JSON.stringify(data))).revisionPlan, plan);
+});
+
+test("chapter grouping prioritises practised siblings and keeps a moved syllabus topic's history", () => {
+  const { data, plan, early, maps } = fixture();
+  const chapterId = addRevisionChapter(plan, data, early.subjectId, "Trade networks", start);
+  addRevisionTopics(plan, data, chapterId, "Indian Ocean ports", start, true);
+  const ports = data.topics.find(t => t.parentId === chapterId)!;
+  for (const t of [early, maps, ports]) {
+    for (const date of [start, "2026-10-03"])
+      plan.reviews.push({ topicId: t.id, date, rating: "recalled", interval: 7, minutes: 12, gap: "" });
+  }
+  const history = structuredClone(plan.reviews);
+  saveRevisionOutlineItem(plan, data, early.id, "2026-10-04", {
+    name: early.name, book: "", pages: "", prompt: "", theme: "", ready: true, chapterId,
+  });
+  assert.equal(early.parentId, null);
+  assert.deepEqual(plan.reviews, history);
+  plan.practice.push({ kind: "pyq", date: "2026-10-04", minutes: 15, gap: "", topicIds: [early.id] });
+  const mixed = buildRevisionWeek(data, "2026-10-05")[0].practice;
+  assert.equal(mixed?.kind, "mixed");
+  assert.deepEqual(new Set(mixed?.topics.map(t => t.topic.id)), new Set([early.id, ports.id]));
+  validateData(data);
+  plan.topics.find(t => t.topicId === maps.id)!.chapterId = chapterId;
+  assert.throws(() => validateData(data), /chapter in its subject/);
 });

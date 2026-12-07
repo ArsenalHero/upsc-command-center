@@ -68,7 +68,7 @@ interface DataContextValue {
   saveLectures: (workspace: LectureWorkspace) => boolean;
   saveBooks: (workspace: BookWorkspace) => boolean;
   saveMechanical: (workspace: MechanicalWorkspace) => boolean;
-  updateRevisionPlan: (change: (plan: RevisionPlan, workspace: Readonly<AppData>) => void) => boolean;
+  updateRevisionPlan: (change: (plan: RevisionPlan, workspace: AppData) => void) => boolean;
 }
 const Context = createContext<DataContextValue | null>(null);
 export function DataProvider({
@@ -292,7 +292,7 @@ export function DataProvider({
     if (ok) notify("Book progress saved.");
     return ok;
   }, [commit, notify]);
-  const updateRevisionPlan = useCallback((change: (plan: RevisionPlan, workspace: Readonly<AppData>) => void) =>
+  const updateRevisionPlan = useCallback((change: (plan: RevisionPlan, workspace: AppData) => void) =>
     commit(d => {
       d.revisionPlan ??= {
         startedOn: "", dailyMinutes: defaultRevisionPlanMinutes, phase: "Prelims",

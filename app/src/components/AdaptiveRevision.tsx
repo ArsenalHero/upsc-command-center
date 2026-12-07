@@ -55,7 +55,7 @@ export function AdaptiveRevision() {
         <h3>{plan?.startedOn ? "Choose active topics to resume your plan" : "Build your own revision schedule"}</h3>
         <p>{plan?.startedOn
           ? "Select ready topics or resume a paused subject in your settings."
-          : "Choose your running and completed subjects, add the books you use, and select the topics you’ve studied. Your schedule starts when you’re ready."}</p>
+          : "Add your running and completed subjects, your books, and the chapters and topics you want to revise. Start the plan when you have marked something ready."}</p>
       </div>
       <button className="btn primary" type="button" onClick={() => setView("setup")}>{plan?.startedOn ? "Manage subjects" : "Set up daily plan"}</button>
     </div>)}
@@ -118,19 +118,22 @@ function RecallCard({ task, isToday, open, onToggle, onLog }: {
       <div>
         <div className="adaptive-meta">
           <Badge tone={task.status === "running" ? "blue" : "green"}>{task.status === "running" ? "Running subject" : "Completed subject"}</Badge>
+          {task.source.isChapter && <Badge tone="purple">Whole chapter</Badge>}
           {task.repair && <Badge tone="amber">Practice follow-up</Badge>}
         </div>
         <h4>{task.topic.name}</h4>
-        <p className="small muted">{task.subject.name} · {task.reviews ? `Recall ${task.reviews + 1}` : "First recall"} · {task.due < dateKey() ? "Was due" : "Due"} {prettyDate(task.due)}</p>
+        <p className="small muted">{task.subject.name}{task.chapter && ` · ${task.chapter.name}`} · {task.reviews ? `Recall ${task.reviews + 1}` : "First recall"} · {task.due < dateKey() ? "Was due" : "Due"} {prettyDate(task.due)}</p>
       </div>
       <span className="adaptive-duration"><Clock3 size={15} aria-hidden="true" />{task.minutes} min</span>
     </div>
-    <p className="adaptive-reference"><BookOpen size={16} aria-hidden="true" /><span><strong>{task.book}</strong>{task.source.pages && ` · ${task.source.pages}`}</span></p>
+    <p className="adaptive-reference"><BookOpen size={16} aria-hidden="true" /><span><strong>{task.book}</strong>{task.pages && ` · ${task.pages}`}</span></p>
     {task.gap && <p className="adaptive-gap">Retest <strong>{task.gap}</strong></p>}
     {isToday && <button className="btn secondary small-btn" type="button" aria-expanded={open} onClick={onToggle} aria-label={open ? "Close recall" : `Start recall for ${task.topic.name}`}>{open ? "Close recall" : "Start recall"}</button>}
     {open && <form onSubmit={submit} className="adaptive-session-form">
       <ol className="adaptive-steps">
-        <li>{task.subject.stage === "CSAT"
+        <li>{task.source.prompt ? <>Close your source and answer from memory. <strong className="adaptive-prompt">{task.source.prompt}</strong></>
+          : task.source.isChapter ? "Close your source. Sketch the chapter's main ideas from memory and explain how they connect."
+          : task.subject.stage === "CSAT"
           ? "Solve a representative problem with your source closed. Explain how you chose the method."
           : "Close your source. Write three key points from memory and explain one example or common confusion."}</li>
         <li>Check your answer against the book or notes. Correct gaps, close the source, and recall the missed points again.</li>
@@ -162,7 +165,9 @@ function PracticeCard({ task, phase, topics, isToday, open, onToggle, onLog }: {
     e.preventDefault();
     onLog({ kind: task.kind, gap, repairTopicId: repairTopicId || undefined });
   };
-  const practiceTitle = task.kind === "mock" ? `${task.fullLength ? "Full-length" : "Sectional"} mock practice` : practiceLabels[task.kind];
+  const chapter = task.kind === "mixed" && focus.chapter && task.topics.every(t => t.chapter?.id === focus.chapter?.id) ? focus.chapter : undefined;
+  const practiceTitle = chapter ? `Mixed chapter review · ${chapter.name}` :
+    task.kind === "mock" ? `${task.fullLength ? "Full-length" : "Sectional"} mock practice` : practiceLabels[task.kind];
   const instructions = task.kind === "mixed"
     ? "Alternate short questions from these topics. Explain which concept fits each question and why. Use your sources to check the distinctions you missed."
     : task.kind === "pyq" ? phase === "Prelims"
@@ -182,7 +187,7 @@ function PracticeCard({ task, phase, topics, isToday, open, onToggle, onLog }: {
       <span className="adaptive-duration"><Clock3 size={15} aria-hidden="true" />{task.minutes} min</span>
     </div>
     <ul className="adaptive-practice-topics" aria-label="Practice topics and reference books">
-      {task.topics.map(t => <li key={t.topic.id}><strong>{t.topic.name}</strong><span>{t.book}{t.source.pages && ` · ${t.source.pages}`}</span></li>)}
+      {task.topics.map(t => <li key={t.topic.id}><strong>{t.topic.name}</strong><span>{t.book}{t.pages && ` · ${t.pages}`}</span></li>)}
     </ul>
     {isToday && <div className="adaptive-actions">
       {task.kind === "pyq" && (phase === "Prelims" || stateExam) &&
