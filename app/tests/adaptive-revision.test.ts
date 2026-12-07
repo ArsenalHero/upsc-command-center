@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createEmptyData } from "../src/data/defaults";
 import { validateData } from "../src/services/validation";
-import { buildRevisionWeek, logRevisionSession, plannedTopics } from "../src/utils/adaptiveRevision";
+import { buildRevisionSchedule, logRevisionSession, plannedTopics } from "../src/utils/adaptiveRevision";
 import { addDays } from "../src/utils/date";
 import { questionBank } from "../src/data/questionBank";
 import { emptyFilters, filterQuestions, revisionQuestionFilters } from "../src/utils/prelims";
@@ -29,11 +29,11 @@ function fixture() {
 
 test("daily scheduling requires enrolment and a start, honours both tracks and uses only supplied sources", () => {
   const { data, plan, early, maps } = fixture();
-  assert.deepEqual(buildRevisionWeek(createEmptyData(), start), []);
+  assert.deepEqual(buildRevisionSchedule(createEmptyData(), start), []);
   plan.startedOn = "";
-  assert.deepEqual(buildRevisionWeek(data, start), []);
+  assert.deepEqual(buildRevisionSchedule(data, start), []);
   plan.startedOn = start;
-  const week = buildRevisionWeek(data, start);
+  const week = buildRevisionSchedule(data, start);
   const first = week[0];
   assert.equal(week.length, 7);
   assert.equal(first.practice?.kind, "pyq");
@@ -43,7 +43,7 @@ test("daily scheduling requires enrolment and a start, honours both tracks and u
     [maps.id, "running", "My atlas", undefined],
   ]);
   plan.subjects[0].paused = true;
-  assert.deepEqual(buildRevisionWeek(data, start)[0].recalls.map(t => t.topic.id), [maps.id]);
+  assert.deepEqual(buildRevisionSchedule(data, start)[0].recalls.map(t => t.topic.id), [maps.id]);
   assert.equal(data.revisions.length, 0);
 });
 
@@ -67,13 +67,13 @@ test("recall is graded once per day and reschedules from the actual day, with an
 test("forecast caps time, carries overdue items forward and shows both PYQs and mock practice", () => {
   const { data, plan, early } = fixture();
   plan.dailyMinutes = 30;
-  const today = buildRevisionWeek(data, start)[0];
+  const today = buildRevisionSchedule(data, start)[0];
   assert.equal(today.recalls.length, 1);
   assert.equal(today.waiting, 1);
   logRevisionSession(data, start, { kind: "pyq", gap: "" });
   logRevisionSession(data, start, { kind: "recall", topicId: early.id, rating: "recalled", gap: "" });
   assert.throws(() => logRevisionSession(data, start, { kind: "pyq", gap: "" }), /no longer/);
-  const week = buildRevisionWeek(data, start);
+  const week = buildRevisionSchedule(data, start);
   assert.equal(week[0].doneMinutes, 27);
   assert.equal(week[0].recalls.length, 0);
   assert.equal(week[1].recalls.length, 1);
@@ -94,13 +94,13 @@ test("mixed topics require separate successful recalls and logged practice bring
     { topicId: maps.id, date: "2026-10-05", rating: "recalled", interval: 7, minutes: 10, gap: "" },
   );
   plan.practice.push({ kind: "pyq", date: "2026-10-04", minutes: 15, topicIds: [early.id], gap: "" });
-  assert.equal(buildRevisionWeek(data, "2026-10-05")[0].practice, undefined);
-  const mixed = buildRevisionWeek(data, "2026-10-06")[0].practice;
+  assert.equal(buildRevisionSchedule(data, "2026-10-05")[0].practice, undefined);
+  const mixed = buildRevisionSchedule(data, "2026-10-06")[0].practice;
   assert.equal(mixed?.kind, "mixed");
   assert.deepEqual(new Set(mixed?.topics.map(t => t.topic.id)), new Set([early.id, maps.id]));
   const followUp = logRevisionSession(data, "2026-10-06", { kind: "mixed", repairTopicId: maps.id, gap: "Explain the link" });
   assert.equal(followUp, "2026-10-07");
-  const repair = buildRevisionWeek(data, "2026-10-07")[0].recalls.find(t => t.topic.id === maps.id);
+  const repair = buildRevisionSchedule(data, "2026-10-07")[0].recalls.find(t => t.topic.id === maps.id);
   assert.equal(repair?.gap, "Explain the link");
   assert.equal(repair?.streak, 0);
   validateData(data);
@@ -114,14 +114,14 @@ test("full mock uses a board-sized budget and reviewed coverage; Mains proposes 
   for (const { topicId } of plan.topics) for (const date of [start, addDays(start, 2)])
     plan.reviews.push({ topicId, date, rating: "recalled", interval: 10, minutes: 12, gap: "" });
   plan.practice.push({ kind: "pyq", date: "2026-10-05", minutes: 15, topicIds: [early.id], gap: "" });
-  const full = buildRevisionWeek(data, "2026-10-07")[0].practice;
+  const full = buildRevisionSchedule(data, "2026-10-07")[0].practice;
   // Mixed recall is older, so it may claim the first day before the full mock.
-  const mock = full?.kind === "mock" ? full : buildRevisionWeek(data, "2026-10-07").find(d => d.practice?.kind === "mock")?.practice;
+  const mock = full?.kind === "mock" ? full : buildRevisionSchedule(data, "2026-10-07").find(d => d.practice?.kind === "mock")?.practice;
   assert.equal(mock?.fullLength, true);
   assert.equal(mock?.minutes, 150);
   plan.phase = "Mains";
   plan.dailyMinutes = 45;
-  assert.equal(buildRevisionWeek(data, "2026-10-09").find(d => d.practice?.kind === "pyq")?.practice?.minutes, 20);
+  assert.equal(buildRevisionSchedule(data, "2026-10-09").find(d => d.practice?.kind === "pyq")?.practice?.minutes, 20);
   assert.ok(plan.reviews.some(r => r.topicId === maps.id));
 });
 
@@ -179,10 +179,74 @@ test("chapter grouping prioritises practised siblings and keeps a moved syllabus
   assert.equal(early.parentId, null);
   assert.deepEqual(plan.reviews, history);
   plan.practice.push({ kind: "pyq", date: "2026-10-04", minutes: 15, gap: "", topicIds: [early.id] });
-  const mixed = buildRevisionWeek(data, "2026-10-05")[0].practice;
+  const mixed = buildRevisionSchedule(data, "2026-10-05")[0].practice;
   assert.equal(mixed?.kind, "mixed");
   assert.deepEqual(new Set(mixed?.topics.map(t => t.topic.id)), new Set([early.id, ports.id]));
   validateData(data);
   plan.topics.find(t => t.topicId === maps.id)!.chapterId = chapterId;
   assert.throws(() => validateData(data), /chapter in its subject/);
+});
+
+test("a two-week forecast follows weekday budgets, defers rest-day work and uses the saved practice cadence", () => {
+  const { data, plan, early } = fixture();
+  plan.weekdayMinutes = [45, 45, 45, 0, 15, 0, 60];
+  plan.practiceCadence = { pyq: 2, mock: 4 };
+  const days = buildRevisionSchedule(data, start, 14);
+  assert.equal(days.length, 14);
+  assert.equal(days[13].date, addDays(start, 13));
+  assert.equal(days[0].budget, 0);
+  assert.equal(days[0].waiting, 2);
+  assert.equal(days[0].plannedMinutes, 0);
+  assert.equal(days[1].budget, 15);
+  assert.equal(days[1].recalls[0].topic.id, early.id);
+  assert.equal(days[1].recalls[0].due, start);
+  assert.equal(days[1].practice, undefined);
+  assert.equal(days[3].practice?.kind, "pyq");
+  assert.equal(days[4].practice?.kind, "mock");
+  assert.ok(days.every(day => day.plannedMinutes + day.doneMinutes <= day.budget));
+  assert.deepEqual(validateData(JSON.parse(JSON.stringify(data))).revisionPlan, plan);
+});
+
+test("a short day reserves a slot for weak recall ahead of a newly due practice block", () => {
+  const { data, plan, early, maps } = fixture();
+  const today = "2026-10-04";
+  plan.weekdayMinutes = [45, 45, 45, 45, 45, 45, 15];
+  plan.topics[0].addedOn = "2026-10-02";
+  plan.practiceCadence = { pyq: 2, mock: 7 };
+  plan.practice.push({ kind: "pyq", date: "2026-10-02", minutes: 15, gap: "", topicIds: [early.id] });
+  plan.reviews.push(
+    { topicId: maps.id, date: "2026-10-02", rating: "partial", interval: 2, minutes: 10, gap: "" },
+    { topicId: maps.id, date: "2026-10-03", rating: "forgot", interval: 1, minutes: 15, gap: "" },
+  );
+  const day = buildRevisionSchedule(data, today, 1)[0];
+  assert.equal(day.waiting, 1);
+  assert.equal(day.practice, undefined);
+  assert.equal(day.recalls[0].topic.id, maps.id);
+  assert.equal(day.recalls[0].weakStreak, 2);
+  logRevisionSession(data, today, { kind: "recall", topicId: maps.id, rating: "recalled", gap: "" });
+  assert.equal(plannedTopics(data, today).find(task => task.topic.id === maps.id)?.weakStreak, 0);
+  assert.equal(buildRevisionSchedule(data, today, 1)[0].doneMinutes, 15);
+});
+
+test("revision backups reject invalid availability and practice intervals", () => {
+  const { data, plan } = fixture();
+  plan.weekdayMinutes = [0, 0, 0, 0, 0, 0, 0];
+  plan.practiceCadence = { pyq: 1, mock: 90 };
+  validateData(data);
+  plan.weekdayMinutes[3] = -1;
+  assert.throws(() => validateData(data), /weekday budgets/);
+  delete plan.weekdayMinutes;
+  plan.practiceCadence.mock = 0;
+  assert.throws(() => validateData(data), /between PYQ and mock/);
+});
+
+test("new short practice blocks cannot indefinitely displace a mock that has already waited", () => {
+  const { data, plan, early } = fixture();
+  plan.dailyMinutes = 30;
+  plan.practiceCadence = { pyq: 1, mock: 7 };
+  plan.practice.push({ kind: "pyq", date: "2026-10-09", minutes: 15, gap: "", topicIds: [early.id] });
+  const day = buildRevisionSchedule(data, "2026-10-10", 1)[0];
+  assert.equal(day.practice?.kind, "mock");
+  assert.equal(day.practice?.minutes, 25);
+  assert.equal(day.waiting, 2);
 });

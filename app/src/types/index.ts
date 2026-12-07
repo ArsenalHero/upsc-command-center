@@ -289,6 +289,7 @@ export interface Revision {
 export const recallRatings = ["forgot", "partial", "recalled", "fluent"] as const;
 export const revisionPracticeKinds = ["pyq", "mixed", "mock"] as const;
 export const defaultRevisionPlanMinutes = 45;
+export const defaultRevisionPracticeCadence = { pyq: 3, mock: 7 } as const;
 export type RecallRating = (typeof recallRatings)[number];
 export type RevisionPracticeKind = (typeof revisionPracticeKinds)[number];
 export interface RevisionPlanSubject {
@@ -327,6 +328,8 @@ export interface RevisionPractice {
 export interface RevisionPlan {
   startedOn: string;
   dailyMinutes: number;
+  weekdayMinutes?: number[];
+  practiceCadence?: { pyq: number; mock: number };
   phase: "Prelims" | "Mains";
   subjects: RevisionPlanSubject[];
   topics: RevisionPlanTopic[];

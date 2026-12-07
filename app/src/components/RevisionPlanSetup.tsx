@@ -1,11 +1,13 @@
 import { useState, type FormEvent } from "react";
 import { BookOpen, Plus } from "lucide-react";
 import { useData } from "../hooks/useData";
-import { defaultRevisionPlanMinutes, type RevisionPlan, type RevisionPlanSubject, type Stage, type Subject } from "../types";
+import { defaultRevisionPlanMinutes, defaultRevisionPracticeCadence, type RevisionPlan, type RevisionPlanSubject, type Stage, type Subject } from "../types";
 import { plannedTopics } from "../utils/adaptiveRevision";
 import { addRevisionSubject, outlineNameLimit } from "../utils/revisionOutline";
 import { RevisionOutline } from "./RevisionOutline";
 import { Badge } from "./ui";
+
+const weekdays = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 
 export function RevisionPlanSetup({ today, onStart }: { today: string; onStart: () => void }) {
   const { data } = useData();
@@ -103,13 +105,26 @@ function PlanPreferences({ plan, ready, today, onStart }: { plan?: RevisionPlan;
   const { updateRevisionPlan, notify } = useData();
   const [minutes, setMinutes] = useState(String(plan?.dailyMinutes ?? defaultRevisionPlanMinutes));
   const [phase, setPhase] = useState<RevisionPlan["phase"]>(plan?.phase ?? "Prelims");
+  const [weekdayMinutes, setWeekdayMinutes] = useState(() => plan?.weekdayMinutes?.map(String) ?? []);
+  const [varyByDay, setVaryByDay] = useState(weekdayMinutes.length > 0);
+  const [pyqDays, setPyqDays] = useState(String(plan?.practiceCadence?.pyq ?? defaultRevisionPracticeCadence.pyq));
+  const [mockDays, setMockDays] = useState(String(plan?.practiceCadence?.mock ?? defaultRevisionPracticeCadence.mock));
   const started = !!plan?.startedOn;
+  const toggleWeekdays = (checked: boolean) => {
+    if (checked && !weekdayMinutes.length) setWeekdayMinutes(weekdays.map(() => minutes));
+    setVaryByDay(checked);
+  };
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (!ready && !started) return;
     if (updateRevisionPlan(draft => {
-      draft.dailyMinutes = Number(minutes);
+      if (varyByDay) draft.weekdayMinutes = weekdayMinutes.map(Number);
+      else {
+        draft.dailyMinutes = Number(minutes);
+        delete draft.weekdayMinutes;
+      }
       draft.phase = phase;
+      draft.practiceCadence = { pyq: Number(pyqDays), mock: Number(mockDays) };
       draft.startedOn ||= today;
     })) {
       notify(started ? "Revision plan settings saved." : "Your daily revision plan is ready.");
@@ -119,9 +134,30 @@ function PlanPreferences({ plan, ready, today, onStart }: { plan?: RevisionPlan;
   return <form className="adaptive-preferences" onSubmit={submit} aria-labelledby="adaptive-preferences-heading">
     <h3 id="adaptive-preferences-heading">Daily plan settings</h3>
     <div className="adaptive-fields">
-      <label>Daily minutes<input type="number" min={30} max={240} step={1} required value={minutes} onChange={e => setMinutes(e.target.value)} /></label>
+      {!varyByDay && <label>Daily minutes<input type="number" min={30} max={240} step={1} required value={minutes} onChange={e => setMinutes(e.target.value)} /></label>}
       <label>Practice phase<select value={phase} onChange={e => setPhase(e.target.value as typeof phase)}><option>Prelims</option><option>Mains</option></select></label>
     </div>
+    <label className="adaptive-check"><input type="checkbox" checked={varyByDay} onChange={e => toggleWeekdays(e.target.checked)} />Set minutes by weekday</label>
+    {varyByDay && <fieldset className="adaptive-settings-fields">
+      <legend>Minutes available</legend>
+      <p className="small muted">Enter 0 for a rest day.</p>
+      <div className="adaptive-weekday-inputs">
+        {weekdays.map((day, index) => <label key={day}>{day.slice(0, 3)}
+          <input type="number" min={0} max={240} step={1} required aria-label={`${day} minutes`}
+            value={weekdayMinutes[index]} onChange={e => {
+              const value = e.target.value;
+              setWeekdayMinutes(previous => previous.map((v, i) => i === index ? value : v));
+            }} />
+        </label>)}
+      </div>
+    </fieldset>}
+    <fieldset className="adaptive-settings-fields">
+      <legend>Practice frequency</legend>
+      <div className="adaptive-fields">
+        <label>Days between PYQ sessions<input type="number" min={1} max={90} step={1} required value={pyqDays} onChange={e => setPyqDays(e.target.value)} /></label>
+        <label>Days between mocks<input type="number" min={1} max={90} step={1} required value={mockDays} onChange={e => setMockDays(e.target.value)} /></label>
+      </div>
+    </fieldset>
     <p className="small muted">{ready ? `${ready} ready ${ready === 1 ? "review" : "reviews"} across your active subjects.` : "Mark at least one chapter or topic ready to start the plan."}</p>
     <button className="btn primary" type="submit" disabled={!started && !ready}>{started ? "Save plan settings" : "Start daily plan"}</button>
   </form>;

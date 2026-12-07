@@ -739,6 +739,14 @@ function validateRevisionPlan(plan: RevisionPlan, subjects: Set<string>, topics:
   assert(obj(plan) && validDate(plan.startedOn, true) && Number.isInteger(plan.dailyMinutes) &&
     plan.dailyMinutes >= 30 && plan.dailyMinutes <= 240 && ["Prelims", "Mains"].includes(plan.phase),
     "Revision planner needs a valid start date, exam phase and daily budget of 30–240 minutes.");
+  if (plan.weekdayMinutes !== undefined)
+    assert(Array.isArray(plan.weekdayMinutes) && plan.weekdayMinutes.length === 7 &&
+      [...plan.weekdayMinutes].every(minutes => Number.isInteger(minutes) && minutes >= 0 && minutes <= 240),
+      "Revision planner needs seven weekday budgets of 0–240 whole minutes.");
+  if (plan.practiceCadence !== undefined)
+    assert(obj(plan.practiceCadence) && [plan.practiceCadence.pyq, plan.practiceCadence.mock].every(
+      days => Number.isInteger(days) && days >= 1 && days <= 90),
+      "Choose 1–90 whole days between PYQ and mock practice sessions.");
   const lists = [plan.subjects, plan.topics, plan.reviews, plan.practice];
   assert(lists.every(list => Array.isArray(list) && list.length <= 100000), "Invalid revision planner records.");
   const enrolledSubjects = new Set<string>(), enrolledTopics = new Set<string>(), chapters = new Map<string, string>();

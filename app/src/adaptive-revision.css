@@ -62,6 +62,19 @@
 }
 .adaptive-start > div { flex: 1 1 330px }
 .adaptive-start p { max-width: 64ch }
+.adaptive-forecast,
+.adaptive-forecast-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.adaptive-forecast { justify-content: space-between; margin-bottom: 9px }
+.adaptive-forecast-controls button[aria-pressed="true"] {
+  border-color: var(--primary);
+  color: var(--primary);
+  background: var(--primary-soft);
+}
 .adaptive-week {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
@@ -224,6 +237,20 @@
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
   gap: 10px;
 }
+.adaptive-settings-fields {
+  margin: 1px 0 0;
+  border: 0;
+  padding: 0;
+  min-width: 0;
+}
+.adaptive-settings-fields legend { padding: 0 0 5px; font-size: .875rem; font-weight: 650 }
+.adaptive-weekday-inputs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 58px), 1fr));
+  gap: 6px;
+  margin-top: 6px;
+}
+.adaptive-weekday-inputs input { padding-inline: 6px }
 .adaptive-preferences,
 .adaptive-topic-picker {
   background: var(--adaptive-tint);
@@ -262,6 +289,35 @@
 }
 .adaptive-activity li p { font-size: .875rem }
 .adaptive-activity .adaptive-empty { margin-top: 10px }
+.adaptive-progress-totals {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 138px), 1fr));
+  gap: 8px;
+  padding: 0;
+  margin: 10px 0 14px;
+}
+.adaptive-progress-totals > div {
+  padding: 9px 11px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-alt);
+}
+.adaptive-progress-totals dt { color: var(--muted); font-size: .875rem }
+.adaptive-progress-totals dd { margin: 2px 0 0; font-size: 1.22rem; font-weight: 700 }
+.adaptive-progress-list { list-style: none; margin: 10px 0 0; padding: 0 }
+.adaptive-progress-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: start;
+  border-bottom: 1px solid var(--border);
+  padding: 9px 0;
+}
+.adaptive-progress-list .adaptive-meta { margin-top: 4px }
+.adaptive-progress-dates { display: grid; justify-items: end; font-size: .875rem }
+.adaptive-progress-dates button { padding: 4px 0 }
+.adaptive-progress > .adaptive-empty,
+.adaptive-progress > button { margin-top: 10px }
 .adaptive-method { margin-top: 16px }
 .adaptive-method ul {
   padding-left: 1.25rem;

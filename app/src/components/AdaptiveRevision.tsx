@@ -5,16 +5,17 @@ import { useData } from "../hooks/useData";
 import { useToday } from "../hooks/useToday";
 import { recallRatings, type AppData, type RecallRating, type RevisionPlan } from "../types";
 import {
-  buildRevisionWeek, logRevisionSession, plannedTopics, practiceLabels, recallOptions,
+  buildRevisionSchedule, logRevisionSession, plannedTopics, practiceLabels, recallOptions,
   type PlannedPractice, type PlannedTopic, type RevisionPlanDay, type RevisionSessionResult,
 } from "../utils/adaptiveRevision";
 import { addDays, dateKey, prettyDate } from "../utils/date";
 import { RevisionPlanSetup } from "./RevisionPlanSetup";
+import { RevisionProgress } from "./RevisionProgress";
 import { Badge } from "./ui";
 import "../adaptive-revision.css";
 
 const officialPapers = "https://www.upsc.gov.in/exam-documents/question-papers/";
-const views = { plan: "Daily plan", setup: "Subjects & settings", history: "Activity" } as const;
+const views = { plan: "Daily plan", setup: "Subjects & settings", progress: "Progress", history: "Activity" } as const;
 type View = keyof typeof views;
 
 export function AdaptiveRevision() {
@@ -23,9 +24,17 @@ export function AdaptiveRevision() {
   const plan = data.revisionPlan;
   const [view, setView] = useState<View>("plan");
   const [selected, setSelected] = useState(today);
-  const week = useMemo(() => buildRevisionWeek(data, today), [data, today]);
+  const [weekIndex, setWeekIndex] = useState(0);
+  const schedule = useMemo(() => buildRevisionSchedule(data, today, 14), [data, today]);
+  const week = schedule.slice(weekIndex * 7, weekIndex * 7 + 7);
   const current = week.find(day => day.date === selected) ?? week[0];
   const topics = useMemo(() => plannedTopics(data, today), [data, today]);
+  const openDay = (date: string) => {
+    const index = schedule.findIndex(day => day.date === date);
+    setWeekIndex(index >= 7 ? 1 : 0);
+    setSelected(date);
+    setView("plan");
+  };
   return <section className="card adaptive-revision" aria-labelledby="adaptive-revision-title">
     <header className="adaptive-header">
       <span className="adaptive-icon"><Brain size={23} aria-hidden="true" /></span>
@@ -37,16 +46,27 @@ export function AdaptiveRevision() {
     <div className="adaptive-nav" role="group" aria-label="Adaptive revision views">
       {Object.entries(views).map(([id, label]) => <button type="button" key={id} aria-pressed={view === id} onClick={() => setView(id as View)}>{label}</button>)}
     </div>
-    {view === "setup" && <RevisionPlanSetup today={today} onStart={() => { setSelected(today); setView("plan"); }} />}
+    {view === "setup" && <RevisionPlanSetup today={today} onStart={() => openDay(today)} />}
+    {view === "progress" && <RevisionProgress today={today} plan={plan} topics={topics} schedule={schedule} onOpenDay={openDay} />}
     {view === "history" && <RevisionActivity plan={plan} data={data} />}
     {view === "plan" && (plan && current && topics.length ? <>
+      <div className="adaptive-forecast">
+        <p className="small muted">{prettyDate(week[0].date)} – {prettyDate(week[week.length - 1].date)}</p>
+        <div className="adaptive-forecast-controls" role="group" aria-label="Revision forecast window">
+          {["Next 7 days", "Following 7 days"].map((label, index) => <button type="button" key={label}
+            className="btn secondary small-btn" aria-pressed={weekIndex === index} onClick={() => {
+              setWeekIndex(index);
+              setSelected("");
+            }}>{label}</button>)}
+        </div>
+      </div>
       <div className="adaptive-week" role="group" aria-label="Seven-day revision schedule">
         {week.map(day => <button key={day.date} type="button" aria-pressed={current.date === day.date}
-          aria-label={`${day.date === today ? "Today, " : ""}${prettyDate(day.date, { weekday: "long", day: "numeric", month: "long" })}, ${day.doneMinutes + day.plannedMinutes} minutes`}
+          aria-label={`${day.date === today ? "Today, " : ""}${prettyDate(day.date, { weekday: "long", day: "numeric", month: "long" })}, ${day.budget ? `${day.doneMinutes + day.plannedMinutes} minutes` : "rest day"}`}
           onClick={() => setSelected(day.date)}>
           <small>{day.date === today ? "Today" : prettyDate(day.date, { weekday: "short" })}</small>
           <strong>{Number(day.date.slice(-2))}</strong>
-          <small>{day.doneMinutes + day.plannedMinutes ? `${day.doneMinutes + day.plannedMinutes}m` : "—"}</small>
+          <small>{day.doneMinutes + day.plannedMinutes ? `${day.doneMinutes + day.plannedMinutes}m` : day.budget ? "—" : "Rest"}</small>
         </button>)}
       </div>
       <DailyRevision key={current.date} day={current} today={today} plan={plan} topics={topics} />
@@ -86,13 +106,15 @@ function DailyRevision({ day, today, plan, topics }: { day: RevisionPlanDay; tod
       <div>
         <h3 id="adaptive-day-heading">{isToday ? "Today's plan" : prettyDate(day.date, { weekday: "long", day: "numeric", month: "long" })}</h3>
         <p>{isToday
-          ? `${day.doneMinutes} min logged · ${day.plannedMinutes} min planned · ${plan.dailyMinutes} min daily budget`
-          : `${day.plannedMinutes} min planned · recalculated as you log each session`}</p>
+          ? `${day.doneMinutes} min logged · ${day.plannedMinutes} min planned · ${day.budget} min available`
+          : `${day.plannedMinutes} min planned · ${day.budget} min available`}</p>
       </div>
-      <Badge tone={isToday ? "blue" : "gray"}>{isToday ? plan.phase : "Upcoming"}</Badge>
+      <Badge tone={day.budget && isToday ? "blue" : "gray"}>{!day.budget ? "Rest day" : isToday ? plan.phase : "Upcoming"}</Badge>
     </div>
-    {!count && <p className="adaptive-empty">{day.waiting
-      ? "Your remaining time is too short for another due review. The next available day shows the remaining topics."
+    {!count && <p className="adaptive-empty">{!day.budget
+      ? day.waiting ? "Scheduled rest day. Due reviews carry forward to study days." : "Scheduled rest day."
+      : day.waiting
+      ? "Due reviews carry forward until they fit your available time."
       : isToday && day.doneMinutes ? "You’re caught up for today. Check the schedule for your next session." : "No sessions are due on this day."}</p>}
     <div className="adaptive-sessions">
       {day.recalls.map(task => <RecallCard key={task.topic.id} task={task}
@@ -100,7 +122,7 @@ function DailyRevision({ day, today, plan, topics }: { day: RevisionPlanDay; tod
       {day.practice && <PracticeCard task={day.practice} phase={plan.phase}
         topics={topics} isToday={isToday} open={open === "practice"} onToggle={() => toggle("practice")} onLog={log} />}
     </div>
-    {!!count && !!day.waiting && <p className="small muted">{day.waiting} more due {day.waiting === 1 ? "topic fits" : "topics fit"} on later days.</p>}
+    {!!count && !!day.waiting && <p className="small muted">{day.waiting} due {day.waiting === 1 ? "review carries" : "reviews carry"} forward.</p>}
   </section>;
 }
 
@@ -120,6 +142,7 @@ function RecallCard({ task, isToday, open, onToggle, onLog }: {
           <Badge tone={task.status === "running" ? "blue" : "green"}>{task.status === "running" ? "Running subject" : "Completed subject"}</Badge>
           {task.source.isChapter && <Badge tone="purple">Whole chapter</Badge>}
           {task.repair && <Badge tone="amber">Practice follow-up</Badge>}
+          {task.weakStreak > 1 && <Badge tone="amber">Repeated weak recall</Badge>}
         </div>
         <h4>{task.topic.name}</h4>
         <p className="small muted">{task.subject.name}{task.chapter && ` · ${task.chapter.name}`} · {task.reviews ? `Recall ${task.reviews + 1}` : "First recall"} · {task.due < dateKey() ? "Was due" : "Due"} {prettyDate(task.due)}</p>
@@ -132,6 +155,7 @@ function RecallCard({ task, isToday, open, onToggle, onLog }: {
     {open && <form onSubmit={submit} className="adaptive-session-form">
       <ol className="adaptive-steps">
         <li>{task.source.prompt ? <>Close your source and answer from memory. <strong className="adaptive-prompt">{task.source.prompt}</strong></>
+          : task.weakStreak > 1 ? "Close your source. Work through the part you keep missing and explain it with one example."
           : task.source.isChapter ? "Close your source. Sketch the chapter's main ideas from memory and explain how they connect."
           : task.subject.stage === "CSAT"
           ? "Solve a representative problem with your source closed. Explain how you chose the method."

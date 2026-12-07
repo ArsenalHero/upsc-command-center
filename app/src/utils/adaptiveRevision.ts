@@ -2,7 +2,8 @@ import type {
   AppData, RecallRating, RevisionPlan, RevisionPlanSubject, RevisionPlanTopic,
   RevisionPracticeKind, RevisionRecall, Subject, Topic,
 } from "../types";
-import { addDays, daysBetween } from "./date";
+import { defaultRevisionPracticeCadence } from "../types";
+import { addDays, daysBetween, parseDate } from "./date";
 
 export const recallOptions = {
   forgot: { label: "Forgot", hint: "Could barely retrieve the idea." },
@@ -17,9 +18,8 @@ export const practiceLabels = {
   mock: "Mock practice",
 } satisfies Record<RevisionPracticeKind, string>;
 
-const practiceIntervals: Record<RevisionPracticeKind, number> = { pyq: 3, mixed: 5, mock: 7 };
 const practicePriority: Record<RevisionPracticeKind, number> = { mock: 0, mixed: 1, pyq: 2 };
-const successful = (rating: RecallRating) => rating === "recalled" || rating === "fluent";
+export const recalledSuccessfully = (rating: RecallRating) => rating === "recalled" || rating === "fluent";
 
 export interface PlannedTopic {
   topic: Topic;
@@ -31,9 +31,11 @@ export interface PlannedTopic {
   pages: string;
   firstDue: string;
   due: string;
+  priorityDate: string;
   minutes: number;
   reviews: number;
   streak: number;
+  weakStreak: number;
   lastReview?: RevisionRecall;
   gap: string;
   repair: boolean;
@@ -49,6 +51,7 @@ export interface PlannedPractice {
 
 export interface RevisionPlanDay {
   date: string;
+  budget: number;
   recalls: PlannedTopic[];
   practice?: PlannedPractice;
   doneMinutes: number;
@@ -67,14 +70,16 @@ export function plannedTopics(data: Readonly<AppData>, today: string): PlannedTo
   const topics = new Map(data.topics.map(t => [t.id, t]));
   const enrolled = new Map(plan.subjects.map(s => [s.subjectId, s]));
   const sources = new Map(plan.topics.map(t => [t.topicId, t]));
-  const recallHistory = new Map<string, { latest: RevisionRecall; count: number; streak: number }>();
+  const recallHistory = new Map<string, { latest: RevisionRecall; count: number; streak: number; weakStreak: number }>();
   for (const review of [...plan.reviews].sort((a, b) => a.date.localeCompare(b.date))) {
     if (review.date > today) break;
     const past = recallHistory.get(review.topicId);
+    const success = recalledSuccessfully(review.rating);
     recallHistory.set(review.topicId, {
       latest: review,
       count: (past?.count ?? 0) + 1,
-      streak: successful(review.rating) ? (past?.streak ?? 0) + 1 : 0,
+      streak: success ? (past?.streak ?? 0) + 1 : 0,
+      weakStreak: success ? 0 : (past?.weakStreak ?? 0) + 1,
     });
   }
   const repairs = new Map<string, { date: string; gap: string }>();
@@ -99,11 +104,15 @@ export function plannedTopics(data: Readonly<AppData>, today: string): PlannedTo
     const firstDue = plan.startedOn > source.addedOn ? plan.startedOn : source.addedOn;
     const spacedDue = lastReview ? addDays(lastReview.date, lastReview.interval) : firstDue;
     const repairDue = repair && addDays(followUp.date, 1);
+    const due = repairDue && repairDue < spacedDue ? repairDue : spacedDue;
+    const weakStreak = past?.weakStreak ?? 0;
+    // Briefly raise weak topics above equally due work while older backlog still gains priority.
+    const priorityBoost = Math.min(3, weakStreak + Number(lastReview?.rating === "forgot")) + (repair ? 3 : 0);
     return [{
       topic, subject, source, chapter, status: choice.status, book, pages,
-      firstDue, due: repairDue && repairDue < spacedDue ? repairDue : spacedDue,
-      minutes: source.isChapter || repair || (lastReview && !successful(lastReview.rating)) ? 15 : choice.status === "running" ? 10 : 12,
-      reviews: past?.count ?? 0, streak: repair ? 0 : past?.streak ?? 0, lastReview,
+      firstDue, due, priorityDate: priorityBoost ? addDays(due, -priorityBoost) : due,
+      minutes: source.isChapter || repair || weakStreak ? 15 : choice.status === "running" ? 10 : 12,
+      reviews: past?.count ?? 0, streak: repair ? 0 : past?.streak ?? 0, weakStreak, lastReview,
       gap: repair ? followUp.gap || "Retry the missed or guessed question." : lastReview?.gap ?? "",
       repair: !!repair,
     }];
@@ -111,7 +120,7 @@ export function plannedTopics(data: Readonly<AppData>, today: string): PlannedTo
 }
 
 function reviewPriority(a: PlannedTopic, b: PlannedTopic) {
-  return a.due.localeCompare(b.due) || Number(b.repair) - Number(a.repair) ||
+  return a.priorityDate.localeCompare(b.priorityDate) || a.due.localeCompare(b.due) || Number(b.repair) - Number(a.repair) ||
     b.topic.importance - a.topic.importance || b.subject.priority - a.subject.priority ||
     (a.lastReview?.date ?? "").localeCompare(b.lastReview?.date ?? "") || a.topic.id.localeCompare(b.topic.id);
 }
@@ -135,6 +144,7 @@ function suggestPractice(
   topics: PlannedTopic[],
   nextPractice: Record<RevisionPracticeKind, string>,
   lastUsed: Map<string, string>,
+  minutes: number,
 ) {
   const choices: PlannedPractice[] = [];
   const examTopics = topics.filter(t => isExamTopic(t, plan.phase));
@@ -142,8 +152,8 @@ function suggestPractice(
     const ranked = [...examTopics].sort((a, b) =>
       Number(b.repair) - Number(a.repair) ||
       (lastUsed.get(`pyq:${a.topic.id}`) ?? "").localeCompare(lastUsed.get(`pyq:${b.topic.id}`) ?? "") ||
-      (a.lastReview ? Number(successful(a.lastReview.rating)) : 0) -
-        (b.lastReview ? Number(successful(b.lastReview.rating)) : 0) ||
+      (a.lastReview ? Number(recalledSuccessfully(a.lastReview.rating)) : 0) -
+        (b.lastReview ? Number(recalledSuccessfully(b.lastReview.rating)) : 0) ||
       reviewPriority(a, b),
     );
     choices.push({ kind: "pyq", due: nextPractice.pyq, minutes: plan.phase === "Prelims" ? 15 : 20, topics: [ranked[0]], fullLength: false });
@@ -168,7 +178,7 @@ function suggestPractice(
     const fullMinutes = plan.phase === "Prelims" ? 150 : 210;
     const readyCompleted = examTopics.filter(t => !t.source.isChapter && t.status === "completed" && t.streak >= 2);
     const subjectCoverage = new Set(readyCompleted.map(t => t.subject.id));
-    const fullLength = plan.dailyMinutes >= fullMinutes && readyCompleted.length >= 3 && subjectCoverage.size >= 2;
+    const fullLength = minutes >= fullMinutes && readyCompleted.length >= 3 && subjectCoverage.size >= 2;
     const ranked = [...examTopics].sort((a, b) =>
       (lastUsed.get(`mock:${a.topic.id}`) ?? "").localeCompare(lastUsed.get(`mock:${b.topic.id}`) ?? "") || reviewPriority(a, b),
     );
@@ -182,22 +192,26 @@ function suggestPractice(
   return choices.sort((a, b) => a.due.localeCompare(b.due) || practicePriority[a.kind] - practicePriority[b.kind]);
 }
 
-export function buildRevisionWeek(data: Readonly<AppData>, today: string): RevisionPlanDay[] {
+export function buildRevisionSchedule(data: Readonly<AppData>, today: string, dayCount = 7): RevisionPlanDay[] {
   const plan = data.revisionPlan;
   if (!plan?.startedOn || plan.startedOn > today) return [];
   const topics = plannedTopics(data, today).sort(reviewPriority);
-  const reviewsDone = new Set<string>();
+  const reviewsDone = new Map<string, Set<string>>();
   const minutesDone = new Map<string, number>();
   const addMinutes = (date: string, minutes: number) => minutesDone.set(date, (minutesDone.get(date) ?? 0) + minutes);
   for (const review of plan.reviews) {
-    if (review.date === today) reviewsDone.add(review.topicId);
-    if (review.date >= today) addMinutes(review.date, review.minutes);
+    if (review.date < today) continue;
+    const topics = reviewsDone.get(review.date) ?? new Set<string>();
+    topics.add(review.topicId);
+    reviewsDone.set(review.date, topics);
+    addMinutes(review.date, review.minutes);
   }
-  const nextPractice = { pyq: plan.startedOn, mixed: plan.startedOn, mock: addDays(plan.startedOn, 6) };
+  const intervals = { ...(plan.practiceCadence ?? defaultRevisionPracticeCadence), mixed: 5 };
+  const nextPractice = { pyq: plan.startedOn, mixed: plan.startedOn, mock: addDays(plan.startedOn, intervals.mock - 1) };
   const lastUsed = new Map<string, string>();
   const practiceDone = new Set<string>();
   const notePractice = (kind: RevisionPracticeKind, date: string, topics: string[]) => {
-    const next = addDays(date, practiceIntervals[kind]);
+    const next = addDays(date, intervals[kind]);
     if (next > nextPractice[kind]) nextPractice[kind] = next;
     for (const id of topics) {
       const key = `${kind}:${id}`;
@@ -210,15 +224,29 @@ export function buildRevisionWeek(data: Readonly<AppData>, today: string): Revis
     if (practice.date <= today) notePractice(practice.kind, practice.date, practice.topicIds);
   }
   const placed = new Set<string>();
-  return Array.from({ length: 7 }, (_, index) => {
+  return Array.from({ length: dayCount }, (_, index) => {
     const date = addDays(today, index);
+    const budget = plan.weekdayMinutes?.[(parseDate(date).getDay() + 6) % 7] ?? plan.dailyMinutes;
     const doneMinutes = minutesDone.get(date) ?? 0;
-    let remaining = Math.max(0, plan.dailyMinutes - doneMinutes);
-    const due = topics.filter(t => t.due <= date && !placed.has(t.topic.id) && (index > 0 || !reviewsDone.has(t.topic.id)));
+    let remaining = Math.max(0, budget - doneMinutes);
+    const reviewed = reviewsDone.get(date);
+    const due = topics.filter(t => t.due <= date && !placed.has(t.topic.id) && !reviewed?.has(t.topic.id));
 
-    const practice = practiceDone.has(date) ? undefined :
-      suggestPractice(plan, date, topics.filter(t => t.firstDue <= date), nextPractice, lastUsed)
-        .find(p => p.minutes <= remaining);
+    const priorityRecall = due.find(t => t.minutes <= remaining);
+    const catchUpMinutes = priorityRecall && (priorityRecall.due < date || priorityRecall.repair || priorityRecall.weakStreak)
+      ? priorityRecall.minutes : 0;
+    let practice: PlannedPractice | undefined;
+    if (remaining && !practiceDone.has(date)) {
+      const available = topics.filter(t => t.firstDue <= date);
+      const practiceBudget = remaining - catchUpMinutes;
+      practice = suggestPractice(plan, date, available, nextPractice, lastUsed, practiceBudget).find(p => p.minutes <= practiceBudget);
+      // Practice can use the full day if it has already waited through two calendar days.
+      const late = addDays(date, -2);
+      if (catchUpMinutes && (!practice || practice.due > late)) {
+        practice = suggestPractice(plan, date, available, nextPractice, lastUsed, remaining)
+          .find(p => p.minutes <= remaining && p.due <= late) ?? practice;
+      }
+    }
     if (practice) {
       remaining -= practice.minutes;
       notePractice(practice.kind, date, practice.topics.map(t => t.topic.id));
@@ -234,7 +262,7 @@ export function buildRevisionWeek(data: Readonly<AppData>, today: string): Revis
       placed.add(t.topic.id);
       return true;
     });
-    return { date, recalls, practice, doneMinutes, plannedMinutes: Math.max(0, plan.dailyMinutes - doneMinutes - remaining), waiting: due.length - recalls.length };
+    return { date, budget, recalls, practice, doneMinutes, plannedMinutes: Math.max(0, budget - doneMinutes - remaining), waiting: due.length - recalls.length };
   });
 }
 
@@ -254,7 +282,7 @@ export function recallInterval(topic: PlannedTopic, rating: RecallRating, date: 
 
 export function logRevisionSession(data: Readonly<AppData>, date: string, result: RevisionSessionResult): string {
   const plan = data.revisionPlan;
-  const today = buildRevisionWeek(data, date)[0];
+  const today = buildRevisionSchedule(data, date, 1)[0];
   if (!plan || !today) throw new Error("Start your revision plan first.");
   const gap = result.gap.trim();
   if (result.kind === "recall") {
