@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createEmptyData } from "../src/data/defaults";
+import { revisionCompletionItems } from "../src/types";
 import { validateData } from "../src/services/validation";
 import { buildRevisionSchedule, logRevisionSession, plannedTopics } from "../src/utils/adaptiveRevision";
 import { addDays } from "../src/utils/date";
@@ -9,6 +10,7 @@ import { emptyFilters, filterQuestions, revisionQuestionFilters } from "../src/u
 import { addRevisionChapter, addRevisionSubject, addRevisionTopics, saveRevisionOutlineItem } from "../src/utils/revisionOutline";
 
 const start = "2026-10-01";
+const allDone = { lectures: true, standardBooks: true, pyqs: true, sectionalTest: true, revision: true };
 
 function fixture() {
   const data = createEmptyData();
@@ -18,7 +20,7 @@ function fixture() {
   const [maps, rivers] = data.topics.filter(t => t.subjectId === geography.id);
   data.revisionPlan = {
     startedOn: start, dailyMinutes: 45, phase: "Prelims",
-    subjects: [{ subjectId: history.id, book: "History source", status: "completed" },
+    subjects: [{ subjectId: history.id, book: "History source", status: "completed", completion: { ...allDone } },
       { subjectId: geography.id, book: "My geography notes", status: "running" }],
     topics: [{ topicId: early.id, addedOn: start, pages: "pp. 3–8" },
       { topicId: maps.id, addedOn: start, book: "My atlas" }],
@@ -110,6 +112,7 @@ test("full mock uses a board-sized budget and reviewed coverage; Mains proposes 
   const { data, plan, early, later, maps } = fixture();
   plan.dailyMinutes = 150;
   plan.subjects[1].status = "completed";
+  plan.subjects[1].completion = { ...allDone };
   plan.topics.push({ topicId: later.id, addedOn: start });
   for (const { topicId } of plan.topics) for (const date of [start, addDays(start, 2)])
     plan.reviews.push({ topicId, date, rating: "recalled", interval: 10, minutes: 12, gap: "" });
@@ -140,7 +143,9 @@ test("PYQ deep links choose a relevant subject and verified exam collection with
 
 test("personal chapters and bulk topics share a source, and readiness gates their first review", () => {
   const { data, plan } = fixture();
-  const subjectId = addRevisionSubject(plan, data, "My optional readings", "Mains", "running", "My notes");
+  const subjectId = addRevisionSubject(plan, data, "My optional readings", "Mains", "My notes", {
+    lectures: false, standardBooks: false, pyqs: false, sectionalTest: false, revision: false,
+  });
   const chapterId = addRevisionChapter(plan, data, subjectId, "Plans and reforms", start);
   const details = { name: "Plans and reforms", book: "Chapter reader", pages: "pp. 14–20", prompt: "What changed after the reform?", theme: "", chapterId: "", ready: false };
   saveRevisionOutlineItem(plan, data, chapterId, start, details);
@@ -249,4 +254,30 @@ test("new short practice blocks cannot indefinitely displace a mock that has alr
   assert.equal(day.practice?.kind, "mock");
   assert.equal(day.practice?.minutes, 25);
   assert.equal(day.waiting, 2);
+});
+
+test("all five subject milestones gate the completed track while legacy records keep their review history", () => {
+  const { data, plan, early } = fixture();
+  const date = addDays(start, 2);
+  const subject = plan.subjects[0];
+  plan.reviews.push({ topicId: early.id, date: start, rating: "recalled", interval: 3, minutes: 12, gap: "Check the example" });
+  const original = structuredClone(plan.reviews);
+  const topic = () => plannedTopics(data, date).find(t => t.topic.id === early.id)!;
+
+  delete subject.completion;
+  validateData(data);
+  assert.equal(topic().status, "running");
+  for (const [key] of revisionCompletionItems) {
+    subject.completion = { ...allDone, [key]: false };
+    assert.equal(topic().status, "running");
+  }
+  subject.completion = { ...allDone };
+  assert.equal(topic().status, "completed");
+  assert.equal(topic().due, addDays(start, 3));
+  const restored = validateData(JSON.parse(JSON.stringify(data)));
+  assert.deepEqual(restored.revisionPlan?.subjects[0].completion, allDone);
+  assert.deepEqual(restored.revisionPlan?.reviews, original);
+  const invalid = JSON.parse(JSON.stringify(data));
+  invalid.revisionPlan.subjects[0].completion.sectionalTest = "yes";
+  assert.throws(() => validateData(invalid), /five requirements/);
 });

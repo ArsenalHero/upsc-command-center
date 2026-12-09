@@ -290,12 +290,21 @@ export const recallRatings = ["forgot", "partial", "recalled", "fluent"] as cons
 export const revisionPracticeKinds = ["pyq", "mixed", "mock"] as const;
 export const defaultRevisionPlanMinutes = 45;
 export const defaultRevisionPracticeCadence = { pyq: 3, mock: 7 } as const;
+export const revisionCompletionItems = [
+  ["lectures", "Lectures finished"],
+  ["standardBooks", "Standard books finished"],
+  ["pyqs", "PYQs completed"],
+  ["sectionalTest", "At least 1 sectional test taken"],
+  ["revision", "At least 1 revision completed"],
+] as const;
+export type RevisionSubjectCompletion = Record<(typeof revisionCompletionItems)[number][0], boolean>;
 export type RecallRating = (typeof recallRatings)[number];
 export type RevisionPracticeKind = (typeof revisionPracticeKinds)[number];
 export interface RevisionPlanSubject {
   subjectId: string;
   status: "running" | "completed";
   book: string;
+  completion?: RevisionSubjectCompletion;
   paused?: boolean;
 }
 export interface RevisionPlanTopic {

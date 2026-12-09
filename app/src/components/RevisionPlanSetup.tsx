@@ -1,9 +1,12 @@
 import { useState, type FormEvent } from "react";
 import { BookOpen, Plus } from "lucide-react";
 import { useData } from "../hooks/useData";
-import { defaultRevisionPlanMinutes, defaultRevisionPracticeCadence, type RevisionPlan, type RevisionPlanSubject, type Stage, type Subject } from "../types";
+import {
+  defaultRevisionPlanMinutes, defaultRevisionPracticeCadence, revisionCompletionItems,
+  type RevisionPlan, type RevisionPlanSubject, type RevisionSubjectCompletion, type Stage, type Subject,
+} from "../types";
 import { plannedTopics } from "../utils/adaptiveRevision";
-import { addRevisionSubject, outlineNameLimit } from "../utils/revisionOutline";
+import { addRevisionSubject, outlineNameLimit, revisionCompletionCount, revisionSubjectStatus } from "../utils/revisionOutline";
 import { RevisionOutline } from "./RevisionOutline";
 import { Badge } from "./ui";
 
@@ -31,10 +34,13 @@ export function RevisionPlanSetup({ today, onStart }: { today: string; onStart: 
         </button>
       </div>
       {!!plan?.subjects.length && <div className="adaptive-subject-list" role="group" aria-label="Subjects in the plan">
-        {plan.subjects.map(s => <button type="button" className="btn secondary small-btn" aria-pressed={!adding && s.subjectId === subjectId} key={s.subjectId} onClick={() => chooseSubject(s.subjectId)}>
-          {subjects.find(x => x.id === s.subjectId)?.name}
-          <Badge tone={s.paused ? "gray" : s.status === "running" ? "blue" : "green"}>{s.paused ? "Paused" : s.status === "running" ? "Running" : "Completed"}</Badge>
-        </button>)}
+        {plan.subjects.map(s => {
+          const completed = revisionSubjectStatus(s.completion) === "completed";
+          return <button type="button" className="btn secondary small-btn" aria-pressed={!adding && s.subjectId === subjectId} key={s.subjectId} onClick={() => chooseSubject(s.subjectId)}>
+            {subjects.find(x => x.id === s.subjectId)?.name}
+            <Badge tone={s.paused ? "gray" : completed ? "green" : "blue"}>{s.paused ? "Paused" : completed ? "Completed" : "Running"}</Badge>
+          </button>;
+        })}
       </div>}
       {!adding && <label className="adaptive-subject-select">Subject
         <select value={subjectId} onChange={e => chooseSubject(e.target.value)}>
@@ -57,9 +63,13 @@ function SubjectForm({ subject, entry, onCreated }: {
   const { data, updateRevisionPlan, notify } = useData();
   const [name, setName] = useState("");
   const [stage, setStage] = useState<Stage>("Both");
-  const [status, setStatus] = useState<RevisionPlanSubject["status"]>(entry?.status ?? "running");
+  const [completion, setCompletion] = useState<RevisionSubjectCompletion>(() => entry?.completion ?? {
+    lectures: false, standardBooks: false, pyqs: false, sectionalTest: false, revision: false,
+  });
   const [book, setBook] = useState(entry?.book ?? "");
   const [paused, setPaused] = useState(entry?.paused ?? false);
+  const status = revisionSubjectStatus(completion);
+  const completedItems = revisionCompletionCount(completion);
   const books = [...new Set(data.books?.plans.filter(p => p.subjectId === subject?.id).map(p => p.title) ?? [])];
   const valid = !!book.trim() && (!!subject || !!name.trim());
   const submit = (e: FormEvent) => {
@@ -68,11 +78,11 @@ function SubjectForm({ subject, entry, onCreated }: {
     let addedId = "";
     if (updateRevisionPlan((plan, workspace) => {
       if (!subject) {
-        addedId = addRevisionSubject(plan, workspace, name, stage, status, book);
+        addedId = addRevisionSubject(plan, workspace, name, stage, book, completion);
         return;
       }
       const existing = plan.subjects.find(s => s.subjectId === subject.id);
-      const next = { subjectId: subject.id, status, book: book.trim(), paused };
+      const next = { subjectId: subject.id, status, book: book.trim(), paused, completion };
       if (existing) Object.assign(existing, next);
       else plan.subjects.push(next);
     })) {
@@ -87,13 +97,28 @@ function SubjectForm({ subject, entry, onCreated }: {
         <option value="Both">Prelims and Mains</option><option>Prelims</option><option>Mains</option><option>Optional</option><option>CSAT</option>
       </select></label>
     </div>}
-    <div className="adaptive-fields">
-      <label>Study status<select value={status} onChange={e => setStatus(e.target.value as typeof status)}><option value="running">Running</option><option value="completed">Completed</option></select></label>
-      <label>Book or notes
-        <input value={book} onChange={e => setBook(e.target.value)} list={books.length ? "adaptive-saved-books" : undefined} placeholder="Title of your revision source" maxLength={240} required />
-        {!!books.length && <datalist id="adaptive-saved-books">{books.map(title => <option key={title} value={title} />)}</datalist>}
-      </label>
-    </div>
+    <label>Book or notes
+      <input value={book} onChange={e => setBook(e.target.value)} list={books.length ? "adaptive-saved-books" : undefined} placeholder="Title of your revision source" maxLength={240} required />
+      {!!books.length && <datalist id="adaptive-saved-books">{books.map(title => <option key={title} value={title} />)}</datalist>}
+    </label>
+    <fieldset className="adaptive-completion">
+      <legend>Completion checklist</legend>
+      <p className="adaptive-meta small" role="status">
+        <Badge tone={status === "completed" ? "green" : "blue"}>{status === "completed" ? "Completed" : "Running"}</Badge>
+        <span>{completedItems} of {revisionCompletionItems.length} done</span>
+      </p>
+      {entry?.status === "completed" && !entry.completion &&
+        <p className="small muted">Confirm the checklist for this previously completed subject.</p>}
+      <div className="adaptive-completion-items">
+        {revisionCompletionItems.map(([id, label]) => <label className="adaptive-check" key={id}>
+          <input type="checkbox" checked={completion[id]} onChange={e => {
+            const checked = e.target.checked;
+            setCompletion(current => ({ ...current, [id]: checked }));
+          }} />
+          {label}
+        </label>)}
+      </div>
+    </fieldset>
     <div className="adaptive-actions">
       <button className="btn primary small-btn" type="submit" disabled={!valid}>{subject ? entry ? "Save subject" : "Add subject to plan" : "Create subject"}</button>
       {entry && <label className="adaptive-check"><input type="checkbox" checked={paused} onChange={e => setPaused(e.target.checked)} />Pause this subject</label>}

@@ -117,6 +117,7 @@ try {
   const planner = () => current.w.document.querySelector(".adaptive-revision");
   const inPlanner = selector => planner().querySelector(selector);
   const bookInput = () => inPlanner(".adaptive-subject-form input:not([type=checkbox])");
+  const completionChecks = () => [...planner().querySelectorAll(".adaptive-completion input")];
   const chooseTopic = async name => {
     const label = [...planner().querySelectorAll(".adaptive-topic-checklist label")].find(el => el.textContent.trim().startsWith(name));
     assert.ok(label, "Missing topic: "+name);
@@ -134,11 +135,19 @@ try {
   await click("Save topics", planner());
   await setInput(inPlanner(".adaptive-subject-select select"), completed.subjectId);
   assert.equal(bookInput().value, "");
-  await setInput(inPlanner(".adaptive-subject-form select"), "completed");
   await setInput(bookInput(), "My completed subject notes");
+  assert.equal(completionChecks().length, 5);
+  for (const checkbox of completionChecks().slice(0, 4)) { checkbox.click(); await wait(); }
+  assert.match(inPlanner(".adaptive-completion").textContent, /Running4 of 5 done/);
   assert.equal(inPlanner(".adaptive-subject-form button").textContent, "Add subject to plan");
   assert.equal(inPlanner(".adaptive-subject-form button").disabled, false);
-  await click("Add subject to plan", planner()); await chooseTopic(completed.name);
+  await click("Add subject to plan", planner());
+  assert.equal(current.data().revisionPlan.subjects.find(s => s.subjectId === completed.subjectId).status, "running");
+  completionChecks()[4].click(); await wait();
+  assert.match(inPlanner(".adaptive-completion").textContent, /Completed5 of 5 done/);
+  await click("Save subject", planner());
+  assert.equal(current.data().revisionPlan.subjects.find(s => s.subjectId === completed.subjectId).status, "completed");
+  await chooseTopic(completed.name);
   await click("Save topics", planner());
   assert.equal(current.data().revisionPlan.startedOn, "");
   await click("Start daily plan", planner());
@@ -170,6 +179,13 @@ try {
   await click("Activity", planner());
   assert.match(planner().textContent, /Forgot.*next recall set/);
   assert.match(planner().textContent, /Retest a guessed question/);
+  await click("Subjects & settings", planner());
+  await setInput(inPlanner(".adaptive-subject-select select"), completed.subjectId);
+  assert.ok(completionChecks().every(input => input.checked));
+  completionChecks()[3].click(); await wait();
+  await click("Save subject", planner());
+  assert.equal(current.data().revisionPlan.subjects.find(s => s.subjectId === completed.subjectId).status, "running");
+  assert.equal(current.data().revisionPlan.reviews.length, 1);
   current = makeDOM(); doms.push(current.dom); await ready();
   await click("Set up daily plan", planner());
   await click("New subject", planner());
@@ -232,5 +248,5 @@ try {
   assert.equal(todayMinutes().value, "0");
   assert.equal(field("Days between mocks").value, "8");
   validateData(current.data()); assert.deepEqual(messages,[]);
-  console.log("Revision UI passed: manual and adaptive scheduling, recall and practice saves, reload, personal outlines, inherited references, readiness, recall prompts, progress, weekday budgets and two-week forecast.");
+  console.log("Revision UI passed: manual and adaptive scheduling, subject completion checks, recall and practice saves, reload, personal outlines, progress, weekday budgets and two-week forecast.");
 } finally { for(const dom of doms) dom.window.close(); }

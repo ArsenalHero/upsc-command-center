@@ -1,8 +1,16 @@
-import type { AppData, RevisionPlan, RevisionPlanSubject, RevisionPlanTopic, Stage, Topic } from "../types";
+import { revisionCompletionItems, type AppData, type RevisionPlan, type RevisionPlanSubject, type RevisionPlanTopic, type RevisionSubjectCompletion, type Stage, type Topic } from "../types";
 import { uid } from "./date";
 
 export const outlineNameLimit = 160;
 const nameKey = (name: string) => name.trim().normalize("NFKC").toLowerCase();
+
+export function revisionCompletionCount(completion?: RevisionSubjectCompletion) {
+  return revisionCompletionItems.filter(([id]) => completion?.[id] === true).length;
+}
+
+export function revisionSubjectStatus(completion?: RevisionSubjectCompletion): RevisionPlanSubject["status"] {
+  return revisionCompletionCount(completion) === revisionCompletionItems.length ? "completed" : "running";
+}
 
 function outlineName(name: string) {
   const trimmed = name.trim();
@@ -12,14 +20,14 @@ function outlineName(name: string) {
 
 export function addRevisionSubject(
   plan: RevisionPlan, workspace: AppData, name: string, stage: Stage,
-  status: RevisionPlanSubject["status"], book: string,
+  book: string, completion: RevisionSubjectCompletion,
 ) {
   const title = outlineName(name);
   if (workspace.subjects.some(s => nameKey(s.name) === nameKey(title)))
     throw new Error("That subject already exists. Choose it from the subject list.");
   const id = uid();
   workspace.subjects.push({ id, name: title, stage, paper: "", color: "#3158eb", priority: 3, targetAllocation: 5 });
-  plan.subjects.push({ subjectId: id, status, book: book.trim() });
+  plan.subjects.push({ subjectId: id, status: revisionSubjectStatus(completion), book: book.trim(), completion });
   return id;
 }
 

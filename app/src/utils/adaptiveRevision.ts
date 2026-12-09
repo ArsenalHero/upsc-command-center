@@ -4,6 +4,7 @@ import type {
 } from "../types";
 import { defaultRevisionPracticeCadence } from "../types";
 import { addDays, daysBetween, parseDate } from "./date";
+import { revisionSubjectStatus } from "./revisionOutline";
 
 export const recallOptions = {
   forgot: { label: "Forgot", hint: "Could barely retrieve the idea." },
@@ -92,6 +93,7 @@ export function plannedTopics(data: Readonly<AppData>, today: string): PlannedTo
     const subject = topic && subjects.get(topic.subjectId);
     const choice = subject && enrolled.get(subject.id);
     if (!topic || !subject || !choice || choice.paused || source.paused) return [];
+    const status = revisionSubjectStatus(choice.completion);
     const chapter = source.chapterId ? topics.get(source.chapterId) : undefined;
     const chapterSource = chapter && sources.get(chapter.id);
     const chapterBook = chapterSource?.book?.trim() || choice.book;
@@ -109,9 +111,9 @@ export function plannedTopics(data: Readonly<AppData>, today: string): PlannedTo
     // Briefly raise weak topics above equally due work while older backlog still gains priority.
     const priorityBoost = Math.min(3, weakStreak + Number(lastReview?.rating === "forgot")) + (repair ? 3 : 0);
     return [{
-      topic, subject, source, chapter, status: choice.status, book, pages,
+      topic, subject, source, chapter, status, book, pages,
       firstDue, due, priorityDate: priorityBoost ? addDays(due, -priorityBoost) : due,
-      minutes: source.isChapter || repair || weakStreak ? 15 : choice.status === "running" ? 10 : 12,
+      minutes: source.isChapter || repair || weakStreak ? 15 : status === "running" ? 10 : 12,
       reviews: past?.count ?? 0, streak: repair ? 0 : past?.streak ?? 0, weakStreak, lastReview,
       gap: repair ? followUp.gap || "Retry the missed or guessed question." : lastReview?.gap ?? "",
       repair: !!repair,

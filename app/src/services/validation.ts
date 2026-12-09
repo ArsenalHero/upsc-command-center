@@ -5,6 +5,7 @@ import {
   errorTypes,
   revisionStages,
   recallRatings,
+  revisionCompletionItems,
   revisionPracticeKinds,
   topicStatuses,
 } from "../types";
@@ -755,7 +756,11 @@ function validateRevisionPlan(plan: RevisionPlan, subjects: Set<string>, topics:
     assert(obj(subject) && subjects.has(subject.subjectId) && !enrolledSubjects.has(subject.subjectId) &&
       ["running", "completed"].includes(subject.status) && shortText(subject.book, 240) && subject.book.trim() &&
       (subject.paused === undefined || typeof subject.paused === "boolean"),
-      "Choose a syllabus subject, study status, and book or notes for revision.");
+      "Choose a syllabus subject and book or notes for revision.");
+    const completion = subject.completion;
+    if (completion !== undefined)
+      assert(obj(completion) && revisionCompletionItems.every(([id]) => typeof completion[id] === "boolean"),
+        "Subject completion needs a check for each of the five requirements.");
     enrolledSubjects.add(subject.subjectId);
   }
   for (const topic of plan.topics) {
