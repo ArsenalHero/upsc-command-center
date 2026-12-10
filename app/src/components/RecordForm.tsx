@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { Plus } from "lucide-react";
-import type { Collection, Entity, AppData, Stage, StudySession } from "../types";
+import type { Collection, Entity, AppData, Stage, StudySession, Revision } from "../types";
 import {
   errorTypes,
   revisionStages,
@@ -8,10 +8,12 @@ import {
   studyTypes,
 } from "../types";
 import { useData } from "../hooks/useData";
-import { uid, dateKey } from "../utils/date";
+import { uid, dateKey, prettyDate } from "../utils/date";
 import { Modal, ConfirmDialog } from "./ui";
 import { StudySessionFields } from "./StudySessionFields";
 import { initialStudyValues, studyContext } from "../utils/studyForm";
+import { suggestRevisionFollowUp } from "../utils/revision";
+import { validDate } from "../services/validation";
 interface Field {
   key: string;
   label: string;
@@ -556,6 +558,9 @@ export function RecordForm({
       </label>
     );
   };
+  const followUp = collection === "revisions" && validDate(values.completedDate)
+    ? suggestRevisionFollowUp(data, values as Revision, data.settings.spacedRepetition?.enabled ? values.completedDate : dateKey())
+    : undefined;
   return (
     <>
     <Modal
@@ -579,6 +584,9 @@ export function RecordForm({
               renderField={(key, extra) => renderField({ ...fieldSchemas.sessions.find((f) => f.key === key)!, ...extra })}
             />
           ) : <div className="form-grid">{fieldSchemas[collection].map(renderField)}</div>}
+          {followUp && !followUp.record?.completedDate && <p className="form-note" role="status">
+            {followUp.record ? "Next revision due" : "Suggested next revision"} <strong>{prettyDate(followUp.dueDate)}</strong>
+          </p>}
           {["mcqs", "tests"].includes(collection) && (
             <fieldset className="error-fields">
               <legend>

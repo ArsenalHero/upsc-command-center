@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createEmptyData } from "../src/data/defaults";
-import { completeRevision } from "../src/utils/revision";
+import { completeRevision, scheduleRevisionFollowUp, suggestRevisionFollowUp } from "../src/utils/revision";
 import { validateData } from "../src/services/validation";
 import { buildCSV } from "../src/services/export";
 
@@ -121,4 +121,47 @@ test("invalid preset modes and review steps are rejected before completion chang
   assert.throws(() => validateData(data), /Spaced repetition/);
   assert.throws(() => completeRevision(data, "first-review", "2026-10-03"), /preset or custom/);
   assert.equal(data.revisions[0].completedDate, "");
+});
+
+test("manual completions show a repeat date with automatic repeats off and can schedule it once", () => {
+  const data = fixture();
+  delete data.settings.spacedRepetition;
+  assert.equal(completeRevision(data, "first-review", "2026-10-03").created, false);
+  const restored = validateData(JSON.parse(JSON.stringify(data)));
+  const original = restored.revisions[0];
+  assert.equal(suggestRevisionFollowUp(restored, original, "2026-10-03")?.dueDate, "2026-10-04");
+  assert.equal(restored.revisions.length, 1);
+
+  const followUp = scheduleRevisionFollowUp(restored, original.id, "2026-10-03");
+  assert.equal(followUp?.created, true);
+  assert.equal(followUp?.next.repeatOf, original.id);
+  assert.equal(scheduleRevisionFollowUp(restored, original.id, "2026-10-04")?.created, false);
+  const next = followUp!.next;
+  assert.equal(next.repetitionStep, 0);
+  assert.equal(completeRevision(restored, next.id, "2026-10-04").created, false);
+  assert.equal(suggestRevisionFollowUp(restored, next, "2026-10-04")?.dueDate, "2026-10-10");
+  assert.equal(restored.revisions.length, 2);
+});
+
+test("a backdated completion can suggest today and an existing next booking keeps its date", () => {
+  const data = fixture();
+  data.settings.spacedRepetition!.enabled = false;
+  completeRevision(data, "first-review", "2026-10-03");
+  const original = data.revisions[0];
+  assert.equal(suggestRevisionFollowUp(data, original, "2026-10-21")?.dueDate, "2026-10-21");
+  assert.equal(original.completedDate, "2026-10-03");
+  const booked = { ...original, id: "already-planned", completedDate: "", dueDate: "2026-10-24" };
+  data.revisions.push(booked);
+  assert.equal(suggestRevisionFollowUp(data, original, "2026-10-21")?.record?.id, booked.id);
+  assert.equal(scheduleRevisionFollowUp(data, original.id, "2026-10-21")?.created, false);
+  assert.equal(data.revisions.length, 2);
+});
+
+test("an automatic repeat honours a follow-up the user has already scheduled", () => {
+  const data = fixture(), original = data.revisions[0];
+  const scheduled = { ...original, id: "already-planned", dueDate: "2026-10-13" };
+  data.revisions.push(scheduled);
+  assert.equal(completeRevision(data, original.id, "2026-10-03").next?.id, scheduled.id);
+  assert.equal(suggestRevisionFollowUp(data, original, "2026-10-03")?.dueDate, scheduled.dueDate);
+  assert.equal(data.revisions.length, 2);
 });

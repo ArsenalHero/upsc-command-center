@@ -6,6 +6,62 @@ export const presetReviewDays = [1, 7, 14, 30, 90] as const;
 export const validRepetitionDays = (days: number) => Number.isInteger(days) && days >= 1 && days <= 365;
 export const validPresetStep = (step: number) => Number.isInteger(step) && step >= 0 && step < presetReviewDays.length;
 
+type Repetition = NonNullable<AppData["settings"]["spacedRepetition"]>;
+type FollowUp = { dueDate: string; repetitionStep?: number; record?: Revision };
+
+function repeatDate(repetition: Repetition, revision: Revision): FollowUp | undefined {
+  const step = (repetition.mode || "custom") === "preset" ? (revision.repetitionStep ?? -1) + 1 : undefined;
+  if (step !== undefined && step >= presetReviewDays.length) return;
+  const interval = step === undefined ? repetition.days : presetReviewDays[step] - (step ? presetReviewDays[step - 1] : 0);
+  return {
+    dueDate: addDays(revision.completedDate, interval),
+    ...(step === undefined ? {} : { repetitionStep: step }),
+  };
+}
+
+function queueRepeat(data: AppData, revision: Revision, followUp: FollowUp): { created: boolean; next: Revision } {
+  const { dueDate, repetitionStep } = followUp;
+  const existing = followUp.record;
+  if (existing) {
+    if (!existing.repeatOf && existing.repetitionStep === undefined && existing.dueDate === dueDate) {
+      existing.repeatOf = revision.id;
+      if (repetitionStep !== undefined) existing.repetitionStep = repetitionStep;
+    }
+    return { created: false, next: existing };
+  }
+  const next: Revision = {
+    id: uid(), subjectId: revision.subjectId, topicId: revision.topicId,
+    dueDate, completedDate: "", stage: revision.stage, notes: revision.notes,
+    repeatOf: revision.id, demo: false,
+    ...(repetitionStep === undefined ? {} : { repetitionStep }),
+  };
+  data.revisions.push(next);
+  return { created: true, next };
+}
+
+export function suggestRevisionFollowUp(data: Readonly<AppData>, revision: Revision, earliestDay = dateKey()): FollowUp | undefined {
+  if (!revision.completedDate || !revision.subjectId || !revision.topicId) return;
+  const linked = data.revisions.find(r => r.repeatOf === revision.id);
+  if (linked) return { dueDate: linked.dueDate, record: linked };
+
+  const related = data.revisions.filter(r => r.id !== revision.id && r.subjectId === revision.subjectId && r.topicId === revision.topicId);
+  if (related.some(r => r.completedDate > revision.completedDate)) return;
+  const pending = related.filter(r => !r.completedDate && r.dueDate >= revision.completedDate)
+    .sort((a, b) => a.dueDate.localeCompare(b.dueDate))[0];
+  const proposal = repeatDate(data.settings.spacedRepetition || defaultSpacedRepetition, revision);
+  if (pending) return { ...proposal, dueDate: pending.dueDate, record: pending };
+  if (proposal) return { ...proposal, dueDate: proposal.dueDate < earliestDay ? earliestDay : proposal.dueDate };
+}
+
+export function scheduleRevisionFollowUp(data: AppData, id: string, today = dateKey()) {
+  const revision = data.revisions.find(r => r.id === id);
+  if (!revision) return;
+  const suggestion = suggestRevisionFollowUp(data, revision, today);
+  if (!suggestion || suggestion.record?.completedDate) return;
+  if (suggestion.record) return { created: false, next: suggestion.record };
+  return queueRepeat(data, revision, suggestion);
+}
+
 export function completeRevision(
   data: AppData,
   id: string,
@@ -33,28 +89,7 @@ export function completeRevision(
   }
   if (!repetition.enabled) return { completed: true, created: false };
 
-  const nextStep = mode === "preset" ? (revision.repetitionStep === undefined ? 0 : revision.repetitionStep + 1) : undefined;
-  if (nextStep !== undefined && nextStep >= presetReviewDays.length) return { completed: true, created: false };
-  const interval = nextStep === undefined ? repetition.days
-    : presetReviewDays[nextStep] - (nextStep === 0 ? 0 : presetReviewDays[nextStep - 1]);
   // On-time reviews land on days 1, 7, 14, 30, 90. Late reviews shift subsequent dates forward.
-  const dueDate = addDays(completedDate, interval);
-  const existing = data.revisions.find(r => r.repeatOf === revision.id)
-    || data.revisions.find(r => !r.completedDate && r.subjectId === revision.subjectId && r.topicId === revision.topicId && r.dueDate === dueDate);
-  if (existing) {
-    if (!existing.repeatOf && existing.repetitionStep === undefined) {
-      existing.repeatOf = revision.id;
-      if (nextStep !== undefined) existing.repetitionStep = nextStep;
-    }
-    return { completed: true, created: false, next: existing };
-  }
-
-  const next: Revision = {
-    id: uid(), subjectId: revision.subjectId, topicId: revision.topicId,
-    dueDate, completedDate: "", stage: revision.stage, notes: revision.notes,
-    repeatOf: revision.id, demo: false,
-    ...(nextStep === undefined ? {} : { repetitionStep: nextStep }),
-  };
-  data.revisions.push(next);
-  return { completed: true, created: true, next };
+  const proposal = suggestRevisionFollowUp(data, revision, revision.completedDate);
+  return proposal ? { completed: true, ...queueRepeat(data, revision, proposal) } : { completed: true, created: false };
 }

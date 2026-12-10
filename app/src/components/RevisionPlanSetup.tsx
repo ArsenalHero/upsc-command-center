@@ -6,8 +6,10 @@ import {
   type RevisionPlan, type RevisionPlanSubject, type RevisionSubjectCompletion, type Stage, type Subject,
 } from "../types";
 import { plannedTopics } from "../utils/adaptiveRevision";
+import { dateKey } from "../utils/date";
 import { addRevisionSubject, outlineNameLimit, revisionCompletionCount, revisionSubjectStatus } from "../utils/revisionOutline";
 import { RevisionOutline } from "./RevisionOutline";
+import { RevisionFollowUp } from "./RevisionFollowUp";
 import { Badge } from "./ui";
 
 const weekdays = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
@@ -60,7 +62,7 @@ export function RevisionPlanSetup({ today, onStart }: { today: string; onStart: 
 function SubjectForm({ subject, entry, onCreated }: {
   subject?: Subject; entry?: RevisionPlanSubject; onCreated: (id: string) => void;
 }) {
-  const { data, updateRevisionPlan, notify } = useData();
+  const { data, updateRevisionPlan, notify, setEditor } = useData();
   const [name, setName] = useState("");
   const [stage, setStage] = useState<Stage>("Both");
   const [completion, setCompletion] = useState<RevisionSubjectCompletion>(() => entry?.completion ?? {
@@ -71,6 +73,8 @@ function SubjectForm({ subject, entry, onCreated }: {
   const status = revisionSubjectStatus(completion);
   const completedItems = revisionCompletionCount(completion);
   const books = [...new Set(data.books?.plans.filter(p => p.subjectId === subject?.id).map(p => p.title) ?? [])];
+  const lastRevision = subject && entry && data.revisions.filter(r => r.subjectId === subject.id && r.completedDate)
+    .reverse().sort((a, b) => b.completedDate.localeCompare(a.completedDate))[0];
   const valid = !!book.trim() && (!!subject || !!name.trim());
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -118,6 +122,14 @@ function SubjectForm({ subject, entry, onCreated }: {
           {label}
         </label>)}
       </div>
+      {subject && entry && <div className="adaptive-checklist-log">
+        <button type="button" className="btn secondary small-btn" onClick={() => {
+          const today = dateKey();
+          setEditor({ collection: "revisions", preset: { subjectId: subject.id, dueDate: today, completedDate: today } });
+        }}>Log completed revision</button>
+        <p className="small muted">Enter the topic and date to get its next review.</p>
+      </div>}
+      {lastRevision && <RevisionFollowUp revision={lastRevision} />}
     </fieldset>
     <div className="adaptive-actions">
       <button className="btn primary small-btn" type="submit" disabled={!valid}>{subject ? entry ? "Save subject" : "Add subject to plan" : "Create subject"}</button>

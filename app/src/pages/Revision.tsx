@@ -22,7 +22,7 @@ import {
   daysBetween,
 } from "../utils/date";
 import { aggregate } from "../utils/analytics";
-import { revisionStages } from "../types";
+import { revisionStages, type Revision } from "../types";
 import {
   PageHeader,
   DashboardCard,
@@ -34,6 +34,7 @@ import { RecordTable } from "../components/RecordTable";
 import { TopicDetail } from "../components/TopicDetail";
 import { AdaptiveRevision } from "../components/AdaptiveRevision";
 import { defaultSpacedRepetition, validRepetitionDays, presetReviewDays } from "../utils/revision";
+import { RevisionFollowUp } from "../components/RevisionFollowUp";
 
 function SpacedRepetition() {
   const { data, updateSettings, notify } = useData();
@@ -177,7 +178,7 @@ export function RevisionCalendar({
 export default function Revision() {
   const { data, setEditor, markRevision } = useData(),
     [selected, setSelected] = useState(dateKey),
-    [view, setView] = useState<"due" | "date">("due"),
+    [view, setView] = useState<"due" | "date" | "completed">("due"),
     [topicId, setTopicId] = useState<string | null>(null);
   const today = dateKey(),
     pending = data.revisions.filter((r) => !r.completedDate),
@@ -189,8 +190,12 @@ export default function Revision() {
     );
   const selectedRecords = data.revisions.filter((r) => r.dueDate === selected);
   const ready = [...overdue, ...due].sort((a, b) => a.dueDate.localeCompare(b.dueDate));
-  const agenda = view === "due" ? ready : selectedRecords;
+  const recent = [...data.revisions].reverse().filter(r => r.completedDate)
+    .sort((a, b) => b.completedDate.localeCompare(a.completedDate)).slice(0, 20);
+  const agenda = view === "due" ? ready : view === "date" ? selectedRecords : recent;
   const repetition = data.settings.spacedRepetition || defaultSpacedRepetition;
+  const logCompleted = () => setEditor({ collection: "revisions", preset: { dueDate: today, completedDate: today } });
+  const openSchedule = () => setEditor({ collection: "revisions", preset: { dueDate: view === "date" ? selected : today } });
   return (
     <>
       <PageHeader
@@ -198,18 +203,10 @@ export default function Revision() {
         title="Revision planner"
         description="Plan daily recall and exam practice around your syllabus and books."
         action={
-          <button
-            className="btn primary"
-            onClick={() =>
-              setEditor({
-                collection: "revisions",
-                preset: { dueDate: view === "due" ? today : selected },
-              })
-            }
-          >
-            <Plus size={16} />
-            Schedule revision
-          </button>
+          <div className="button-group">
+            <button className="btn secondary" onClick={logCompleted}><Check size={16} />Log completed revision</button>
+            <button className="btn primary" onClick={openSchedule}><Plus size={16} />Schedule revision</button>
+          </div>
         }
       />
       <AdaptiveRevision />
@@ -235,12 +232,13 @@ export default function Revision() {
         <RevisionCalendar selected={selected} onSelect={date => { setSelected(date); setView("date"); }} />
         <section className="card revision-agenda">
           <div className="card-heading">
-            <h2>{view === "due" ? "Ready to revise" : prettyDate(selected, { day: "numeric", month: "long" })}</h2>
+            <h2>{view === "due" ? "Ready to revise" : view === "completed" ? "Recent completions" : prettyDate(selected, { day: "numeric", month: "long" })}</h2>
             <Badge>{agenda.length} topics</Badge>
           </div>
           <div className="revision-agenda-tabs tabs" role="tablist" aria-label="Revision agenda view">
             <button role="tab" aria-selected={view === "due"} className={view === "due" ? "active" : ""} onClick={() => setView("due")}>Due & overdue{ready.length > 0 && <span className="shortcut-count">{ready.length}</span>}</button>
             <button role="tab" aria-selected={view === "date"} className={view === "date" ? "active" : ""} onClick={() => setView("date")}>Selected date</button>
+            <button role="tab" aria-selected={view === "completed"} className={view === "completed" ? "active" : ""} onClick={() => setView("completed")}>Completed</button>
           </div>
           {agenda.length ? (
             <div className="agenda-list">
@@ -297,24 +295,21 @@ export default function Revision() {
                       </button>
                     </div>
                   ) : (
-                    <span className="small positive">
-                      Completed {prettyDate(r.completedDate)}
-                    </span>
+                    <>
+                      <span className="small positive">Completed {prettyDate(r.completedDate)}</span>
+                      <RevisionFollowUp revision={r} today={today} />
+                    </>
                   )}
                 </article>
               ))}
             </div>
           ) : (
             <EmptyState
-              title={view === "due" ? "You're up to date." : "Nothing scheduled."}
-              text={view === "due" ? "No pending reviews are due. Choose a date to look ahead, or schedule your next review." : "Choose a topic and plan your next recall session."}
-              action="Schedule revision"
-              onAction={() =>
-                setEditor({
-                  collection: "revisions",
-                  preset: { dueDate: view === "due" ? today : selected },
-                })
-              }
+              title={view === "due" ? "You're up to date." : view === "completed" ? "Log a completed revision" : "Nothing scheduled."}
+              text={view === "due" ? "No pending reviews are due. Choose a date to look ahead, or schedule your next review."
+                : view === "completed" ? "Enter the topic and when you revised it to see its next date." : "Choose a topic and plan your next recall session."}
+              action={view === "completed" ? "Log completed revision" : "Schedule revision"}
+              onAction={view === "completed" ? logCompleted : openSchedule}
             />
           )}
         </section>
@@ -381,6 +376,11 @@ export default function Revision() {
                     : "Scheduled"}
               </Badge>
             ),
+          },
+          {
+            key: "followUp",
+            label: "Next revision",
+            render: (r: Revision) => r.completedDate ? <RevisionFollowUp revision={r} today={today} /> : null,
           },
         ]}
       />

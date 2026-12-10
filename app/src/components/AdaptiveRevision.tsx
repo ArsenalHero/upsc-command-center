@@ -84,7 +84,7 @@ export function AdaptiveRevision() {
 }
 
 function DailyRevision({ day, today, plan, topics }: { day: RevisionPlanDay; today: string; plan: RevisionPlan; topics: PlannedTopic[] }) {
-  const { updateRevisionPlan, notify } = useData();
+  const { data, updateRevisionPlan, notify } = useData();
   const isToday = day.date === today;
   const [open, setOpen] = useState("");
   const log = (result: RevisionSessionResult) => {
@@ -100,6 +100,7 @@ function DailyRevision({ day, today, plan, topics }: { day: RevisionPlanDay; tod
     }
   };
   const count = day.recalls.length + Number(!!day.practice);
+  const logged = plan.reviews.filter(r => r.date === day.date);
   const toggle = (id: string) => setOpen(prev => prev === id ? "" : id);
   return <section className="adaptive-day" aria-labelledby="adaptive-day-heading">
     <div className="adaptive-section-heading">
@@ -123,6 +124,16 @@ function DailyRevision({ day, today, plan, topics }: { day: RevisionPlanDay; tod
         topics={topics} isToday={isToday} open={open === "practice"} onToggle={() => toggle("practice")} onLog={log} />}
     </div>
     {!!count && !!day.waiting && <p className="small muted">{day.waiting} due {day.waiting === 1 ? "review carries" : "reviews carry"} forward.</p>}
+    {!!logged.length && <section className="adaptive-next-recalls" aria-label="Next reviews for completed recalls">
+      <h4>Next reviews</h4>
+      <ul>{logged.map(review => {
+        const due = topics.find(t => t.topic.id === review.topicId)?.due ?? addDays(review.date, review.interval);
+        return <li key={review.topicId}>
+          <strong>{data.topics.find(t => t.id === review.topicId)?.name}</strong>
+          <span>Next due {prettyDate(due)}</span>
+        </li>;
+      })}</ul>
+    </section>}
   </section>;
 }
 

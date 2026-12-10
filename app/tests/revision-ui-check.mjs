@@ -73,7 +73,7 @@ try {
   let repeated = current.data().revisions.find(r => r.repeatOf === "review-1");
   assert.ok(repeated); assert.equal(repeated.dueDate,addDays(today,7));
   assert.equal(current.data().revisions[0].completedDate,today); assert.equal(current.data().revisions.length,4);
-  assert.match(text(),/Next revision:/);
+  assert.match(text(),/Next revision due/);
 
   current = makeDOM(current.w.localStorage.getItem(key)); doms.push(current.dom); await ready();
   assert.equal(current.w.document.querySelector('[aria-label="Custom repetition interval"]').checked,true);
@@ -166,12 +166,14 @@ try {
   current.w.Storage.prototype.setItem = originalSet;
   await click("Save recall", planner());
   assert.equal(current.data().revisionPlan.reviews[0].interval, 1);
+  assert.ok(inPlanner(".adaptive-next-recalls").textContent.includes(`Next due ${prettyDate(addDays(today, 1))}`));
   await click("Log practice", planner());
   await setInput(inPlanner(".adaptive-session-form select"), running.id);
   await setInput(inPlanner(".adaptive-session-form input"), "Retest a guessed question");
   await click("Save practice", planner());
   assert.equal(current.data().revisionPlan.practice[0].repairTopicId, running.id);
   current = makeDOM(current.w.localStorage.getItem(key)); doms.push(current.dom); await ready();
+  assert.ok(inPlanner(".adaptive-next-recalls").textContent.includes(`Next due ${prettyDate(addDays(today, 1))}`));
   const nextDay = inPlanner(".adaptive-week button:nth-child(2)");
   assert.ok(nextDay); nextDay.click(); await wait();
   assert.match(planner().textContent, /Practice follow-up/);
@@ -201,6 +203,10 @@ try {
   await click("Add topics", chapter);
   await setInput(field("Topic names", "textarea"), "Motions\nQuestions");
   await click("Save new topics", chapter);
+  await click("Log completed revision", inPlanner(".adaptive-completion"));
+  const subjectLog = current.w.document.querySelector('dialog[open]');
+  assert.equal(subjectLog.querySelector('input[name="completedDate"]').value, today);
+  await click("Cancel", subjectLog);
   assert.match(chapter.textContent, /0 of 2 topics ready/);
   assert.equal(inPlanner(".adaptive-preferences button").disabled, true);
   const [chapterSettings, motionsSettings] = chapter.querySelectorAll(".adaptive-topic-source");
@@ -247,6 +253,27 @@ try {
   await click("Subjects & settings", planner());
   assert.equal(todayMinutes().value, "0");
   assert.equal(field("Days between mocks").value, "8");
+
+  current = makeDOM(); doms.push(current.dom); await ready();
+  await click("Log completed revision");
+  const completedForm = current.w.document.querySelector('dialog[open]');
+  const completedTopic = seed.topics[3];
+  const dialogSelect = name => [...completedForm.querySelectorAll("label")]
+    .find(label => label.querySelector("span")?.textContent.startsWith(name))?.querySelector("select");
+  await setInput(dialogSelect("Subject"), completedTopic.subjectId);
+  await setInput(dialogSelect("Topic"), completedTopic.id);
+  assert.ok(completedForm.textContent.includes(`Suggested next revision ${prettyDate(addDays(today, 1))}`));
+  await click("Save record", completedForm);
+  assert.ok(text().includes(`Suggested next revision ${prettyDate(addDays(today, 1))}`));
+  const loggedManual = current.data().revisions.find(r => r.topicId === completedTopic.id);
+  assert.equal(loggedManual.completedDate, today);
+  assert.equal(current.data().revisions.length, seed.revisions.length + 1);
+  current = makeDOM(current.w.localStorage.getItem(key)); doms.push(current.dom); await ready();
+  await click("Completed", agenda());
+  assert.ok(agenda().textContent.includes(`Suggested next revision ${prettyDate(addDays(today, 1))}`));
+  await click("Schedule follow-up", agenda());
+  assert.equal(current.data().revisions.find(r => r.repeatOf === loggedManual.id).dueDate, addDays(today, 1));
+  assert.ok(agenda().textContent.includes(`Next revision due ${prettyDate(addDays(today, 1))}`));
   validateData(current.data()); assert.deepEqual(messages,[]);
-  console.log("Revision UI passed: manual and adaptive scheduling, subject completion checks, recall and practice saves, reload, personal outlines, progress, weekday budgets and two-week forecast.");
+  console.log("Revision UI passed: manual and adaptive scheduling, persistent next dates, completion checklist shortcut, suggestions with repeats off, one-click follow-up, practice saves, reload and revision settings.");
 } finally { for(const dom of doms) dom.window.close(); }

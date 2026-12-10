@@ -36,10 +36,20 @@ import {
 import { createEmptyData } from "../data/defaults";
 import { createDemoData } from "../data/demo";
 import { dateKey, prettyDate, uid } from "../utils/date";
-import { completeRevision } from "../utils/revision";
+import { completeRevision, scheduleRevisionFollowUp, suggestRevisionFollowUp } from "../utils/revision";
 import { normalizeAppearance } from "../utils/appearance";
 import { useAppearance } from "./useAppearance";
 const guestRepository = new LocalStorageRepository();
+
+function revisionSavedMessage(data: AppData, id: string) {
+  const revision = data.revisions.find(r => r.id === id);
+  const followUp = revision && suggestRevisionFollowUp(data, revision);
+  if (!followUp || followUp.record?.completedDate) return "Revision completed.";
+  const date = prettyDate(followUp.dueDate);
+  return followUp.record ? `Revision completed. Next revision due ${date}.`
+    : `Revision completed. Suggested next revision ${date}.`;
+}
+
 interface Editor {
   collection: Collection;
   record?: Entity;
@@ -61,6 +71,7 @@ interface DataContextValue {
   clearDemo: () => void;
   reset: () => void;
   markRevision: (id: string) => void;
+  scheduleFollowUp: (id: string) => void;
   setTopicStatus: (id: string, status: import("../types").TopicStatus) => void;
   savePYQDraft: (draft: PYQDraft | undefined) => boolean;
   submitPYQ: (record: PYQRecord, nextDraft: PYQDraft) => boolean;
@@ -142,6 +153,7 @@ export function DataProvider({
         notify((e as Error).message);
         return false;
       }
+      let notice = "Saved to your preparation workspace.";
       const ok = commit((d) => {
         const list = d[c] as Entity[];
         const idx = list.findIndex((r) => r.id === record.id);
@@ -154,6 +166,7 @@ export function DataProvider({
             const completedDate = revision.completedDate;
             revision.completedDate = "";
             completeRevision(d, revision.id, completedDate);
+            notice = revisionSavedMessage(d, revision.id);
           }
         }
         if (c === "topics") {
@@ -225,7 +238,7 @@ export function DataProvider({
         }
       }, true);
       if (ok) {
-        notify("Saved to your preparation workspace.");
+        notify(notice);
         setEditor(null);
       }
       return ok;
@@ -409,9 +422,20 @@ export function DataProvider({
   };
   const markRevision = (id: string) => {
     if (!ref.current.revisions.some(r => r.id === id && !r.completedDate)) return;
-    let nextDate = "";
-    if (commit(d => { const next = completeRevision(d, id).next; nextDate = next && !next.completedDate ? next.dueDate : ""; }, true))
-      notify(nextDate ? `Revision completed. Next revision: ${prettyDate(nextDate)}.` : "Revision completed.");
+    let message = "";
+    if (commit(d => {
+      completeRevision(d, id);
+      message = revisionSavedMessage(d, id);
+    }, true)) notify(message);
+  };
+  const scheduleFollowUp = (id: string) => {
+    let message = "";
+    if (commit(d => {
+      const result = scheduleRevisionFollowUp(d, id);
+      if (!result) throw new Error("This revision has no further follow-up to schedule.");
+      const date = prettyDate(result.next.dueDate);
+      message = result.created ? `Follow-up scheduled for ${date}.` : `Next revision is already scheduled for ${date}.`;
+    }, true)) notify(message);
   };
   const setTopicStatus = (
     id: string,
@@ -445,6 +469,7 @@ export function DataProvider({
         clearDemo,
         reset: () => replaceData(createEmptyData()),
         markRevision,
+        scheduleFollowUp,
         setTopicStatus,
         savePYQDraft,
         submitPYQ,
