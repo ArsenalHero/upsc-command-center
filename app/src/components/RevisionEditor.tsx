@@ -165,7 +165,6 @@ export function RevisionEditor({ record, preset, revisionMode, onClose }: {
                 <div><strong>{recallOptions[value].label}</strong><small>{recallOptions[value].hint}</small></div>
               </label>)}</div>
             </fieldset>
-            <label>Gaps to repair <small>(optional)</small><textarea aria-label="Gaps to repair" maxLength={1000} rows={2} value={gap} onChange={e => setGap(e.target.value)} placeholder="Record the facts or concepts you missed." /></label>
             {preview ? <div className="rp-next-preview" role="status">
               <div><small>{preview.historical ? "Current next review" : "Next review will be scheduled"}</small><strong>{nextDate && validDate(nextDate) ? fullDate(nextDate) : "Choose a date"}</strong>
                 {!preview.historical && <span>{revisionCheckpoints[preview.nextStep].label} · {revisionCheckpoints[preview.nextStep].name}</span>}
@@ -180,11 +179,15 @@ export function RevisionEditor({ record, preset, revisionMode, onClose }: {
               {!preview.historical && preview.booked && preview.estimated !== preview.dueDate &&
                 <p className="small">Recall-based date {fullDate(preview.estimated)}. <button type="button" className="text-btn" onClick={() => setOverride(preview.estimated)}>Use this date</button></p>}
             </div> : <p className="form-note">Choose a recall rating to calculate and schedule your next review.</p>}
+            <label>Gaps to repair <small>(optional)</small><textarea aria-label="Gaps to repair" maxLength={1000} rows={2} value={gap} onChange={e => setGap(e.target.value)} placeholder="Record the facts or concepts you missed." /></label>
           </>}
           {saveFailed && <p className="rp-save-error" role="alert">{toast || "Saving failed. Try again."}</p>}
         </div>
         <div className="modal-foot rp-editor-footer">
           {current && <button type="button" className="btn secondary rp-remove" onClick={() => setConfirm("delete")}><Trash2 size={15} />Remove</button>}
+          {!history && mode === "complete" && preview && nextDate && validDate(nextDate) && <div className="rp-footer-date">
+            <small>Next review</small><strong>{fullDate(nextDate)}</strong>
+          </div>}
           <button type="button" className="btn secondary" onClick={close}>Cancel</button>
           <button type="submit" className="btn primary" disabled={!canSave}>
             {history ? "Save notes" : mode === "complete" ? <><Check size={17} />Complete & schedule next</> : <><CalendarDays size={17} />Save schedule</>}

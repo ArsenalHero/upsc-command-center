@@ -1,11 +1,12 @@
 .revision-planner {
   display: grid;
-  gap: 16px;
+  gap: 13px;
   min-width: 0;
   --rp-tint: color-mix(in srgb, var(--primary) 5%, var(--surface));
   --rp-line: color-mix(in srgb, var(--primary) 24%, var(--border));
 }
 .revision-planner > .page-header { margin: 0 0 2px; }
+.revision-planner .card { margin-bottom: 0; }
 .revision-planner h2, .revision-planner h3, .revision-planner h4,
 .revision-planner p { margin: 0; }
 .revision-planner h2 { font-size: 1.15rem; font-weight: 720; }
@@ -15,8 +16,8 @@
 .rp-header-actions { flex-wrap: wrap; }
 .rp-cycle {
   display: grid;
-  gap: 15px;
-  padding: clamp(16px, 2.3vw, 24px);
+  gap: 9px;
+  padding: 14px 17px;
   background: var(--rp-tint);
   border-color: var(--rp-line);
 }
@@ -39,7 +40,7 @@
   gap: 3px;
   min-width: 0;
   background: var(--surface);
-  padding: 10px 11px;
+  padding: 8px 10px;
   border: 1px solid var(--border);
   border-radius: 9px;
 }
@@ -47,7 +48,7 @@
 .rp-cycle-steps strong { font-size: .83rem; overflow-wrap: anywhere; line-height: 1.35; }
 .rp-cycle-steps small { color: var(--muted); font-size: .72rem; }
 .rp-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
-.rp-metric { display: grid; gap: 4px; padding: 14px 16px; text-align: left; min-width: 0; }
+.rp-metric { display: grid; gap: 4px; padding: 10px 14px; text-align: left; min-width: 0; }
 .rp-metric:hover { border-color: var(--primary); }
 .rp-metric > small { font-size: .78rem; font-weight: 650; color: var(--muted); }
 .rp-metric > strong { font-size: clamp(1.4rem, 2.1vw, 1.95rem); line-height: 1.2; font-weight: 740; font-variant-numeric: tabular-nums; }
@@ -66,7 +67,7 @@
 .rp-card-heading p { margin-top: 4px; }
 .rp-section-title { gap: 7px; }
 .rp-section-title > svg { color: var(--primary); flex-shrink: 0; }
-.rp-onboarding { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; border-color: var(--rp-line); }
+.rp-onboarding { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; border-color: var(--rp-line); padding: 14px 17px; }
 .rp-onboarding > div { flex: 1 1 320px; }
 .rp-onboarding p { color: var(--muted); max-width: 70ch; margin-top: 5px; font-size: .88rem; }
 .rp-forecast { padding: 16px 19px; }
@@ -92,6 +93,7 @@
 .rp-budget-track > span:last-child { background: var(--primary); opacity: .75; }
 .rp-daily-layout { display: grid; gap: 14px; grid-template-columns: minmax(0, 1.65fr) minmax(285px, 1fr); align-items: start; }
 .rp-daily-side { display: grid; gap: 14px; min-width: 0; }
+.rp-daily-side > .rp-next { order: -1; }
 .rp-queue, .rp-next, .rp-practice-card, .rp-history, .rp-progress { min-width: 0; padding: clamp(14px, 2vw, 19px); }
 .rp-queue, .rp-history, .rp-progress { container-type: inline-size; }
 .rp-review-list { display: grid; gap: 9px; }
@@ -127,7 +129,7 @@
 .rp-practice-topics li { padding: 8px 10px; background: var(--surface); border-radius: 7px; border: 1px solid var(--border); display: grid; gap: 2px; font-size: .84rem; overflow-wrap: anywhere; }
 .rp-practice-topics small { color: var(--muted); }
 .rp-practice-actions { gap: 6px; }
-.rp-today-completed { border-color: color-mix(in srgb, var(--green) 24%, var(--border)); }
+.rp-today-completed { border-color: color-mix(in srgb, var(--green) 24%, var(--border)); padding: 14px 17px; }
 .rp-today-completed .rp-section-title > svg { color: var(--green); }
 .rp-receipts { display: grid; gap: 8px; }
 .rp-history-review { display: grid; grid-template-columns: minmax(0, 1fr) minmax(180px, auto); gap: 14px; padding: 13px; min-width: 0; border: 1px solid var(--border); border-radius: 10px; }
@@ -170,6 +172,7 @@
 .rp-checkpoint-bar .rp-stage-done { border-color: var(--green); color: var(--green); }
 .rp-checkpoint-bar .rp-stage-current { border-color: var(--primary); color: var(--primary); font-weight: 700; }
 .rp-empty { padding: 13px; border: 1px dashed var(--border); border-radius: 8px; font-size: .86rem; color: var(--muted); }
+.rp-method { padding: 14px 17px; }
 .rp-method summary { cursor: pointer; font-weight: 670; font-size: .9rem; }
 .rp-method-content { padding-top: 10px; font-size: .87rem; display: grid; gap: 10px; }
 .rp-method-content ul { margin: 0; padding-left: 18px; list-style: disc; }
@@ -217,6 +220,10 @@
 .rp-history-facts strong { font-size: .91rem; overflow-wrap: anywhere; }
 .rp-editor-footer { flex-wrap: wrap; gap: 8px; }
 .rp-remove { margin-right: auto; color: var(--red); }
+.rp-footer-date { display: grid; gap: 2px; margin-right: auto; color: var(--green); min-width: 0; }
+.rp-footer-date small { font-size: .73rem; color: var(--muted); }
+.rp-footer-date strong { font-size: .88rem; font-variant-numeric: tabular-nums; }
+.rp-remove:has(+ .rp-footer-date) { margin-right: 0; }
 .rp-practice-repairs { display: grid; gap: 8px; }
 .rp-practice-repairs label { display: flex; align-items: center; flex-direction: row; gap: 7px; }
 .rp-practice-repairs input { accent-color: var(--primary); flex-shrink: 0;}
@@ -263,4 +270,5 @@
   .rp-history-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .rp-header-actions { width: 100%; }
   .rp-header-actions > .btn { flex: 1 1 155px; justify-content: center; }
+  .rp-footer-date { flex: 1 1 130px; }
 }

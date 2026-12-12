@@ -84,6 +84,7 @@ try {
   assert.match(dialog().textContent,/Complete revision/);
   await chooseRating("forgot");
   assert.equal(dateInput().value,addDays(today,1));
+  assert.ok(dialog().querySelector(".rp-footer-date").textContent.includes(prettyDate(addDays(today,1),{day:"numeric",month:"short",year:"numeric"})));
   await setInput(dialog().querySelector('[aria-label="Gaps to repair"]'),"Missed the key rule");
   const before = current.w.localStorage.getItem(key);
   const originalSet = current.w.Storage.prototype.setItem;
@@ -102,6 +103,7 @@ try {
   assert.equal(next.dueDate,addDays(today,1));
   const receipt = $('[data-completed-id="legacy-followup"]');
   assert.match(receipt.textContent,/Next review scheduled/);
+  assert.ok($(".rp-today-completed").compareDocumentPosition($(".rp-forecast")) & current.w.Node.DOCUMENT_POSITION_FOLLOWING);
   assert.ok([...receipt.querySelectorAll("button")].some(b=>b.textContent.trim()==="Complete next"));
   assert.ok(row(next.id).querySelector(".btn.primary"));
 

@@ -50,8 +50,8 @@ export default function Revision() {
       </div>} />
     <section className="card rp-cycle" aria-label="Revision checkpoints">
       <div className="rp-cycle-title"><RotateCcw size={20} /><div><h2>Active recall + spaced repetition</h2><p>Every completion schedules the next review automatically.</p></div></div>
-      <div className="rp-cycle-steps">{revisionCheckpoints.map((step, i) => <div key={step.label}>
-        <span className="rp-cycle-step">{step.label}</span><strong>{step.name}</strong>{i === 4 && <small>Continues monthly</small>}
+      <div className="rp-cycle-steps">{revisionCheckpoints.map(step => <div key={step.label}>
+        <span className="rp-cycle-step">{step.label}</span><strong>{step.name}</strong>
       </div>)}</div>
     </section>
     <div className="rp-metrics" aria-label="Revision queue totals">
@@ -138,6 +138,10 @@ function DailyPlan({ today, forecast, active, completed, latestIds, onScheduled,
       <div><h2>{hasReady ? "Your topics are ready" : "Start with your subjects and books"}</h2><p>{hasReady ? "Choose your available review time and start your daily plan in settings." : "Add your running and completed subjects, chapters and topics. Mark studied topics ready to build your daily plan."}</p></div>
       <button type="button" className="btn primary" onClick={onSetup}>{hasReady ? "Finish setup" : "Set up subjects & topics"} <ArrowRight size={16} /></button>
     </section>}
+    {isToday && completed.length > 0 && <section className="card rp-today-completed" aria-label="Completed today and next reviews">
+      <div className="rp-card-heading"><div className="rp-section-title"><Check size={19} /><h2>Completed today</h2></div><button type="button" className="text-btn" onClick={onHistory}>View history <ArrowRight size={14} /></button></div>
+      <div className="rp-receipts">{completed.slice(0, 5).map(r => <HistoryReview key={r.id} record={r} latest={latestIds.has(r.id)} compact />)}</div>
+    </section>}
     <section className="card rp-forecast" aria-label="Fourteen-day revision forecast">
       <div className="rp-card-heading"><div><h2>Daily schedule</h2><p className="small muted">{fullDate(days[0].date)} – {fullDate(days.at(-1)!.date)}</p></div>
         <div className="button-group"><button className="icon-btn" aria-label="Previous seven days" disabled={week === 0} onClick={() => { setWeek(0); setDate(today); setLimit(30); }}><ChevronLeft size={20} /></button>
@@ -155,10 +159,6 @@ function DailyPlan({ today, forecast, active, completed, latestIds, onScheduled,
         {budget > 0 && <div className="rp-budget-track" aria-label={`${day.doneMinutes} logged and ${day.plannedMinutes} planned of ${budget} minutes`}><span style={{ width: `${elapsed}%` }} /><span style={{ width: `${planned}%` }} /></div>}
       </div>
     </section>
-    {isToday && completed.length > 0 && <section className="card rp-today-completed" aria-label="Completed today and next reviews">
-      <div className="rp-card-heading"><div className="rp-section-title"><Check size={19} /><h2>Completed today</h2></div><button type="button" className="text-btn" onClick={onHistory}>View history <ArrowRight size={14} /></button></div>
-      <div className="rp-receipts">{completed.slice(0, 5).map(r => <HistoryReview key={r.id} record={r} latest={latestIds.has(r.id)} compact />)}</div>
-    </section>}
     <div className="rp-daily-layout">
       <section className="card rp-queue" aria-label="Reviews for selected day">
         <div className="rp-card-heading"><div><h2>{isToday ? "Today's review queue" : "Reviews for this day"}</h2>
