@@ -171,7 +171,7 @@ function SyllabusTopics({ topics, items, chapters, today, started }: {
 function OutlineDetails({ item, chapters, today, started }: {
   item: OutlineItem; chapters: Choice[]; today: string; started: boolean;
 }) {
-  const { updateRevisionPlan, notify } = useData();
+  const { updateRevisionPlan, notify, setEditor } = useData();
   const { topic, source, progress } = item;
   const isChapter = !!source.isChapter;
   const [details, setDetails] = useState({
@@ -211,5 +211,9 @@ function OutlineDetails({ item, chapters, today, started }: {
       </label>
       <button className="btn secondary small-btn" type="submit" disabled={!details.name.trim()}>{isChapter ? "Save chapter details" : "Save topic details"}</button>
     </form>
+    {progress?.record && <div className="adaptive-actions">
+      <button type="button" className="btn primary small-btn" onClick={() => setEditor({ collection: "revisions", record: progress.record, revisionMode: "complete" })}>Complete review</button>
+      <button type="button" className="btn secondary small-btn" onClick={() => setEditor({ collection: "revisions", record: progress.record })}>Reschedule</button>
+    </div>}
   </details>;
 }

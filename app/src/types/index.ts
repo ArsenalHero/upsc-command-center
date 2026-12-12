@@ -284,6 +284,16 @@ export interface Revision {
   notes: string;
   repeatOf?: string;
   repetitionStep?: number;
+  cycleStep?: number;
+  repair?: string;
+  review?: {
+    rating?: RecallRating;
+    minutes?: number;
+    gap: string;
+    nextDate?: string;
+    nextId?: string;
+    nextStep?: number;
+  };
   demo?: boolean;
 }
 export const recallRatings = ["forgot", "partial", "recalled", "fluent"] as const;
@@ -332,9 +342,13 @@ export interface RevisionPractice {
   topicIds: string[];
   minutes: number;
   repairTopicId?: string;
+  repairTopicIds?: string[];
+  attempted?: number;
+  correct?: number;
   gap: string;
 }
 export interface RevisionPlan {
+  version?: 2;
   startedOn: string;
   dailyMinutes: number;
   weekdayMinutes?: number[];

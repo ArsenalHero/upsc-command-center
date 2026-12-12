@@ -8,7 +8,7 @@ import { recentStudySessions, studyContext } from "../utils/studyForm";
 import { ProgressBar, Badge } from "./ui";
 
 export function StudyToday({ today }: { today: string }) {
-  const { data, setEditor, markRevision } = useData();
+  const { data, setEditor } = useData();
   const revisionList = useRef<HTMLOListElement>(null), revisionLink = useRef<HTMLAnchorElement>(null), reviewed = useRef<string | null>(null);
   const summary = todaySnapshot(data, today), recent = recentStudySessions(data)[0];
   useEffect(() => {
@@ -36,7 +36,7 @@ export function StudyToday({ today }: { today: string }) {
         {summary.due.length ? <><p className="today-revision-note">Start with the oldest due topic. Mark it reviewed when you're done.</p><ol className="today-revision-list" ref={revisionList}>{summary.due.slice(0, 3).map(revision => {
           const topic = data.topics.find(t => t.id === revision.topicId)?.name || "Scheduled revision";
           const subjectName = data.subjects.find(s => s.id === revision.subjectId)?.name || "Your subject";
-          return <li key={revision.id}><button type="button" className="today-revision-topic" aria-label={`Open revision: ${topic}`} onClick={() => setEditor({ collection: "revisions", record: revision })}><strong>{topic}</strong><span>{subjectName} · {revision.stage}</span><small className={revision.dueDate < today ? "overdue" : ""}>{revision.dueDate < today ? `Overdue · ${prettyDate(revision.dueDate)}` : "Due today"}</small></button><button type="button" className="today-review-btn" aria-label={`Mark reviewed: ${topic}`} title={`Mark ${topic} reviewed today`} onClick={() => { reviewed.current = revision.id; markRevision(revision.id); }}><Check size={15} /><span>Reviewed</span></button></li>;
+          return <li key={revision.id}><button type="button" className="today-revision-topic" aria-label={`Open revision: ${topic}`} onClick={() => setEditor({ collection: "revisions", record: revision })}><strong>{topic}</strong><span>{subjectName} · {revision.stage}</span><small className={revision.dueDate < today ? "overdue" : ""}>{revision.dueDate < today ? `Overdue · ${prettyDate(revision.dueDate)}` : "Due today"}</small></button><button type="button" className="today-review-btn" aria-label={`Complete revision: ${topic}`} title={`Complete ${topic} revision`} onClick={() => { reviewed.current = revision.id; setEditor({ collection: "revisions", record: revision, revisionMode: "complete" }); }}><Check size={15} /><span>Complete</span></button></li>;
         })}</ol></> : <div className="today-revision-clear"><span className="today-clear-icon"><CheckCircle2 size={24} /></span><strong>No revisions due today.</strong>{summary.next ? <p>Next: {data.topics.find(t => t.id === summary.next!.topicId)?.name || "Scheduled revision"}<br /><CalendarDays size={12} />{prettyDate(summary.next.dueDate)}</p> : <p>Schedule a topic to build a regular recall routine.</p>}<button type="button" className="btn secondary small-btn" onClick={() => setEditor({ collection: "revisions", preset: { dueDate: today } })}><Plus size={14} />Schedule revision</button></div>}
         <Link className="today-revision-link" ref={revisionLink} to="/revision">Open revision planner{summary.due.length > 3 ? ` · ${summary.due.length - 3} more due` : ""}<ChevronRight size={15} /></Link>
       </article>

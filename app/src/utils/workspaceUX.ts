@@ -1,13 +1,14 @@
 import type { AppData } from "../types";
 import { aggregate } from "./analytics";
 import { dateKey, prettyDate } from "./date";
+import { pendingRevisions } from "./revision";
 
 export function todaySnapshot(data: AppData, today = dateKey()) {
   const daily = aggregate(data, today, today);
   const seconds = data.sessions.filter(s => s.date === today).reduce((sum, s) => sum + s.actualMinutes * 60, 0)
     + data.pyqs.filter(p => p.date === today && p.attempt).reduce((sum, p) => sum + p.attempt!.seconds, 0);
   const targetSeconds = data.settings.dailyHours * 3600;
-  const pending = data.revisions.filter(r => !r.completedDate).slice().sort((a, b) => a.dueDate.localeCompare(b.dueDate) || a.id.localeCompare(b.id));
+  const pending = pendingRevisions(data);
   return {
     daily, seconds, targetSeconds,
     remainingMinutes: Math.max(0, Math.ceil((targetSeconds - seconds) / 60)),

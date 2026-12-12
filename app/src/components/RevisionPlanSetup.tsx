@@ -1,15 +1,15 @@
 import { useState, type FormEvent } from "react";
-import { BookOpen, Plus } from "lucide-react";
+import { Plus, Check } from "lucide-react";
 import { useData } from "../hooks/useData";
 import {
   defaultRevisionPlanMinutes, defaultRevisionPracticeCadence, revisionCompletionItems,
   type RevisionPlan, type RevisionPlanSubject, type RevisionSubjectCompletion, type Stage, type Subject,
 } from "../types";
 import { plannedTopics } from "../utils/adaptiveRevision";
-import { dateKey } from "../utils/date";
+import { dateKey, prettyDate } from "../utils/date";
 import { addRevisionSubject, outlineNameLimit, revisionCompletionCount, revisionSubjectStatus } from "../utils/revisionOutline";
 import { RevisionOutline } from "./RevisionOutline";
-import { RevisionFollowUp } from "./RevisionFollowUp";
+import { latestRevision, nextScheduledRevision } from "../utils/revision";
 import { Badge } from "./ui";
 
 const weekdays = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
@@ -55,7 +55,7 @@ export function RevisionPlanSetup({ today, onStart }: { today: string; onStart: 
         : subject && <SubjectForm key={`subject:${subject.id}`} subject={subject} entry={entry} onCreated={chooseSubject} />}
       {!adding && subject && entry && <RevisionOutline key={`outline:${subject.id}`} subject={subject} today={today} active={active} />}
     </section>
-    <PlanPreferences plan={plan} ready={active.length} today={today} onStart={onStart} />
+    <PlanPreferences plan={plan} ready={active.filter(t => plan?.topics.some(s => s.topicId === t.topic.id)).length} today={today} onStart={onStart} />
   </div>;
 }
 
@@ -73,8 +73,8 @@ function SubjectForm({ subject, entry, onCreated }: {
   const status = revisionSubjectStatus(completion);
   const completedItems = revisionCompletionCount(completion);
   const books = [...new Set(data.books?.plans.filter(p => p.subjectId === subject?.id).map(p => p.title) ?? [])];
-  const lastRevision = subject && entry && data.revisions.filter(r => r.subjectId === subject.id && r.completedDate)
-    .reverse().sort((a, b) => b.completedDate.localeCompare(a.completedDate))[0];
+  const lastRevision = subject && entry && latestRevision(data.revisions.filter(r => r.subjectId === subject.id));
+  const nextRevision = lastRevision && nextScheduledRevision(data, lastRevision.topicId);
   const valid = !!book.trim() && (!!subject || !!name.trim());
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -125,11 +125,13 @@ function SubjectForm({ subject, entry, onCreated }: {
       {subject && entry && <div className="adaptive-checklist-log">
         <button type="button" className="btn secondary small-btn" onClick={() => {
           const today = dateKey();
-          setEditor({ collection: "revisions", preset: { subjectId: subject.id, dueDate: today, completedDate: today } });
+          setEditor({ collection: "revisions", revisionMode: "complete", preset: { subjectId: subject.id, completedDate: today } });
         }}>Log completed revision</button>
-        <p className="small muted">Enter the topic and date to get its next review.</p>
+        <p className="small muted">Log a dated topic review here to schedule its next session. Confirm the subject-level milestone when its revision is complete.</p>
       </div>}
-      {lastRevision && <RevisionFollowUp revision={lastRevision} />}
+      {nextRevision && <div className="adaptive-actions small"><span>Next review {prettyDate(nextRevision.dueDate)}</span>
+        <button type="button" className="btn secondary small-btn" onClick={() => setEditor({ collection: "revisions", record: nextRevision, revisionMode: "complete" })}><Check size={14} />Complete review</button>
+      </div>}
     </fieldset>
     <div className="adaptive-actions">
       <button className="btn primary small-btn" type="submit" disabled={!valid}>{subject ? entry ? "Save subject" : "Add subject to plan" : "Create subject"}</button>

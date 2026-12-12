@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { Link } from "react-router-dom";
 import { useData } from "../hooks/useData";
+import { pendingRevisions } from "../utils/revision";
 import {
   aggregate,
   getStreak,
@@ -74,9 +75,7 @@ export default function DashboardAnalytics({ filters, setFilters, radarId, setRa
   );
   const nextFocus = priorities.find(i => i.kind !== "improving");
   const dailyPct = (daily.hours / data.settings.dailyHours) * 100;
-  const next = data.revisions
-    .filter((r) => !r.completedDate)
-    .sort((a, b) => a.dueDate.localeCompare(b.dueDate))[0];
+  const next = pendingRevisions(data)[0];
   const hasData = data.sessions.length || data.mcqs.length || data.tests.length || data.pyqs.some((p) => p.attempt);
   return <>
       <div className="dashboard-control">

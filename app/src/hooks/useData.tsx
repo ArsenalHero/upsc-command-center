@@ -21,8 +21,8 @@ import type {
   BookWorkspace,
   AppearanceSettings,
   RevisionPlan,
+  Revision,
 } from "../types";
-import { defaultRevisionPlanMinutes } from "../types";
 import {
   LocalStorageRepository,
   type DataRepository,
@@ -36,24 +36,16 @@ import {
 import { createEmptyData } from "../data/defaults";
 import { createDemoData } from "../data/demo";
 import { dateKey, prettyDate, uid } from "../utils/date";
-import { completeRevision, scheduleRevisionFollowUp, suggestRevisionFollowUp } from "../utils/revision";
+import { completeRevision, createRevisionPlan, logCompletedRevision, prepareRevisionWorkspace, removeRevision, scheduleRevision } from "../utils/revision";
 import { normalizeAppearance } from "../utils/appearance";
 import { useAppearance } from "./useAppearance";
 const guestRepository = new LocalStorageRepository();
-
-function revisionSavedMessage(data: AppData, id: string) {
-  const revision = data.revisions.find(r => r.id === id);
-  const followUp = revision && suggestRevisionFollowUp(data, revision);
-  if (!followUp || followUp.record?.completedDate) return "Revision completed.";
-  const date = prettyDate(followUp.dueDate);
-  return followUp.record ? `Revision completed. Next revision due ${date}.`
-    : `Revision completed. Suggested next revision ${date}.`;
-}
 
 interface Editor {
   collection: Collection;
   record?: Entity;
   preset?: Record<string, unknown>;
+  revisionMode?: "schedule" | "complete";
 }
 interface DataContextValue {
   data: AppData;
@@ -70,8 +62,6 @@ interface DataContextValue {
   loadDemo: () => void;
   clearDemo: () => void;
   reset: () => void;
-  markRevision: (id: string) => void;
-  scheduleFollowUp: (id: string) => void;
   setTopicStatus: (id: string, status: import("../types").TopicStatus) => void;
   savePYQDraft: (draft: PYQDraft | undefined) => boolean;
   submitPYQ: (record: PYQRecord, nextDraft: PYQDraft) => boolean;
@@ -91,7 +81,9 @@ export function DataProvider({
 }) {
   const [initial] = useState(() => {
     try {
-      return { data: repository.load(), error: "" };
+      const loaded = repository.load();
+      prepareRevisionWorkspace(loaded);
+      return { data: loaded, error: "" };
     } catch (e) {
       return { data: createEmptyData(), error: (e as Error).message };
     }
@@ -155,20 +147,29 @@ export function DataProvider({
       }
       let notice = "Saved to your preparation workspace.";
       const ok = commit((d) => {
+        if (c === "revisions") {
+          const revision = record as Revision;
+          const prior = d.revisions.find(r => r.id === revision.id);
+          if (prior?.completedDate) {
+            if (revision.completedDate !== prior.completedDate || revision.topicId !== prior.topicId || revision.subjectId !== prior.subjectId)
+              throw new Error("Open the revision history to correct this completed record.");
+            prior.notes = revision.notes;
+          } else if (revision.completedDate) {
+            const outcome = { date: revision.completedDate, rating: revision.review?.rating, minutes: revision.review?.minutes, gap: revision.review?.gap ?? "" };
+            const saved = prior
+              ? completeRevision(d, prior.id, outcome)
+              : logCompletedRevision(d, revision, outcome);
+            notice = saved.next ? `Revision completed. Next revision due ${prettyDate(saved.next.dueDate)}.` : "Revision completed.";
+          } else {
+            scheduleRevision(d, revision);
+          }
+          prepareRevisionWorkspace(d);
+          return;
+        }
         const list = d[c] as Entity[];
         const idx = list.findIndex((r) => r.id === record.id);
-        const alreadyCompleted = c === "revisions" && !!d.revisions.find(r => r.id === record.id)?.completedDate;
         if (idx >= 0) list[idx] = record;
         else list.push(record);
-        if (c === "revisions" && !alreadyCompleted) {
-          const revision = d.revisions.find(r => r.id === record.id)!;
-          if (revision.completedDate) {
-            const completedDate = revision.completedDate;
-            revision.completedDate = "";
-            completeRevision(d, revision.id, completedDate);
-            notice = revisionSavedMessage(d, revision.id);
-          }
-        }
         if (c === "topics") {
           const t = record as AppData["topics"][number];
           const old = ref.current.topics.find((x) => x.id === t.id);
@@ -203,17 +204,24 @@ export function DataProvider({
               studySessionId: s.id,
             });
           const rid = s.id + "-revision";
-          d.revisions = d.revisions.filter((r) => r.id !== rid);
-          if (s.nextRevisionDate && s.topicId)
-            d.revisions.push({
-              id: rid,
-              subjectId: s.subjectId,
-              topicId: s.subtopicId || s.topicId,
-              dueDate: s.nextRevisionDate,
-              completedDate: "",
-              stage: "Revision 1",
-              notes: s.notes,
-            });
+          const previousSession = ref.current.sessions.find(r => r.id === s.id);
+          const nextTopicId = s.subtopicId || s.topicId;
+          const changedSchedule = !previousSession || previousSession.nextRevisionDate !== s.nextRevisionDate ||
+            (previousSession.subtopicId || previousSession.topicId) !== nextTopicId ||
+            previousSession.subjectId !== s.subjectId;
+          if (changedSchedule) {
+            let linked = d.revisions.find(r => r.id === rid);
+            if (linked && !linked.completedDate && (!s.nextRevisionDate || linked.topicId !== nextTopicId)) {
+              d.revisions = d.revisions.filter(r => r.id !== rid);
+              linked = undefined;
+            }
+            if (s.nextRevisionDate && nextTopicId)
+              scheduleRevision(d, {
+                id: linked?.completedDate ? undefined : rid, subjectId: s.subjectId, topicId: nextTopicId,
+                dueDate: s.nextRevisionDate, notes: s.notes || undefined,
+              });
+            prepareRevisionWorkspace(d);
+          }
           d.tests = d.tests.filter((t) => t.studySessionId !== s.id);
           if (s.activity === "Mock Test")
             d.tests.push({
@@ -307,11 +315,9 @@ export function DataProvider({
   }, [commit, notify]);
   const updateRevisionPlan = useCallback((change: (plan: RevisionPlan, workspace: AppData) => void) =>
     commit(d => {
-      d.revisionPlan ??= {
-        startedOn: "", dailyMinutes: defaultRevisionPlanMinutes, phase: "Prelims",
-        subjects: [], topics: [], reviews: [], practice: [],
-      };
+      d.revisionPlan ??= createRevisionPlan();
       change(d.revisionPlan, d);
+      prepareRevisionWorkspace(d);
     }, true), [commit]);
   const saveMechanical = useCallback((workspace: MechanicalWorkspace) => {
     try { validateMechanical(workspace); }
@@ -321,11 +327,13 @@ export function DataProvider({
   const deleteRecord = useCallback(
     (c: Collection, id: string) => {
       const ok = commit((d) => {
-        (d[c] as Entity[]) = (d[c] as Entity[]).filter((r) => r.id !== id);
+        if (c === "revisions") removeRevision(d, id);
+        else (d[c] as Entity[]) = (d[c] as Entity[]).filter((r) => r.id !== id);
         if (c === "sessions") {
           d.mcqs = d.mcqs.filter((m) => m.studySessionId !== id);
           d.tests = d.tests.filter((t) => t.studySessionId !== id);
-          d.revisions = d.revisions.filter((r) => r.id !== id + "-revision");
+          d.revisions = d.revisions.filter((r) => r.id !== id + "-revision" || !!r.completedDate);
+          prepareRevisionWorkspace(d);
         }
       }, true);
       if (ok) notify("Record deleted.");
@@ -358,9 +366,12 @@ export function DataProvider({
     (d: AppData) => {
       try {
         validateData(d);
-        repository.save(d);
-        ref.current = d;
-        setData(d);
+        const next = structuredClone(d);
+        prepareRevisionWorkspace(next);
+        validateData(next);
+        repository.save(next);
+        ref.current = next;
+        setData(next);
         setError("");
         notify("Your workspace is ready.");
       } catch (e) {
@@ -417,25 +428,9 @@ export function DataProvider({
           t.statusHistory = [{ date: dateKey(), status: t.status }];
         }
       });
+      prepareRevisionWorkspace(d);
     }, true);
     if (ok) notify("Fictional demo records cleared.");
-  };
-  const markRevision = (id: string) => {
-    if (!ref.current.revisions.some(r => r.id === id && !r.completedDate)) return;
-    let message = "";
-    if (commit(d => {
-      completeRevision(d, id);
-      message = revisionSavedMessage(d, id);
-    }, true)) notify(message);
-  };
-  const scheduleFollowUp = (id: string) => {
-    let message = "";
-    if (commit(d => {
-      const result = scheduleRevisionFollowUp(d, id);
-      if (!result) throw new Error("This revision has no further follow-up to schedule.");
-      const date = prettyDate(result.next.dueDate);
-      message = result.created ? `Follow-up scheduled for ${date}.` : `Next revision is already scheduled for ${date}.`;
-    }, true)) notify(message);
   };
   const setTopicStatus = (
     id: string,
@@ -468,8 +463,6 @@ export function DataProvider({
         loadDemo: () => replaceData(createDemoData()),
         clearDemo,
         reset: () => replaceData(createEmptyData()),
-        markRevision,
-        scheduleFollowUp,
         setTopicStatus,
         savePYQDraft,
         submitPYQ,

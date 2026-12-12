@@ -10,7 +10,7 @@ import {
   topicStatuses,
 } from "../types";
 import { dateKey, parseDate } from "../utils/date";
-import { validRepetitionDays, validPresetStep } from "../utils/revision";
+import { validRepetitionDays, validPresetStep, validCycleStep } from "../utils/revision";
 import { normalizeAppearance } from "../utils/appearance";
 export const collections: Collection[] = [
   "subjects",
@@ -442,6 +442,20 @@ export function validateEntity(collection: Collection, v: unknown): void {
       assert(typeof r.repeatOf === "string" && r.repeatOf.length > 0 && r.repeatOf.length <= 2000 && r.repeatOf !== r.id, "Invalid spaced repetition source.");
     if (r.repetitionStep !== undefined)
       assert(validPresetStep(r.repetitionStep), "Invalid preset review step.");
+    if (r.cycleStep !== undefined)
+      assert(validCycleStep(r.cycleStep), "Invalid revision checkpoint.");
+    if (r.repair !== undefined)
+      assert(typeof r.repair === "string" && r.repair.length <= 1000, "Invalid revision repair notes.");
+    if (r.review !== undefined) {
+      const review = r.review;
+      assert(obj(review) && !!r.completedDate && typeof review.gap === "string" && review.gap.length <= 1000 &&
+        (review.rating === undefined || recallRatings.includes(review.rating)) &&
+        (review.minutes === undefined || Number.isInteger(review.minutes) && review.minutes >= 1 && review.minutes <= 240) &&
+        (review.nextDate === undefined || validDate(review.nextDate)) &&
+        (review.nextStep === undefined || validCycleStep(review.nextStep)) &&
+        (review.nextId === undefined || typeof review.nextId === "string" && review.nextId.length > 0 && review.nextId.length < 200 && review.nextId !== r.id),
+        "Invalid saved revision result.");
+    }
   }
   if (collection === "catalog")
     assert(
@@ -740,6 +754,7 @@ function validateRevisionPlan(plan: RevisionPlan, subjects: Set<string>, topics:
   assert(obj(plan) && validDate(plan.startedOn, true) && Number.isInteger(plan.dailyMinutes) &&
     plan.dailyMinutes >= 30 && plan.dailyMinutes <= 240 && ["Prelims", "Mains"].includes(plan.phase),
     "Revision planner needs a valid start date, exam phase and daily budget of 30–240 minutes.");
+  assert(plan.version === undefined || plan.version === 2, "Unsupported revision planner version.");
   if (plan.weekdayMinutes !== undefined)
     assert(Array.isArray(plan.weekdayMinutes) && plan.weekdayMinutes.length === 7 &&
       [...plan.weekdayMinutes].every(minutes => Number.isInteger(minutes) && minutes >= 0 && minutes <= 240),
@@ -792,13 +807,20 @@ function validateRevisionPlan(plan: RevisionPlan, subjects: Set<string>, topics:
     recallDays.add(key);
   }
   for (const practice of plan.practice) {
-    assert(obj(practice) && validSession(practice.date, practice.minutes, practice.gap) &&
-      !dates.has(practice.date) && revisionPracticeKinds.includes(practice.kind) &&
+    const key = obj(practice) ? `${practice.date}:${practice.kind}` : "";
+    assert(key && validSession(practice.date, practice.minutes, practice.gap) &&
+      !dates.has(key) && revisionPracticeKinds.includes(practice.kind) &&
       Array.isArray(practice.topicIds) && practice.topicIds.length >= 1 && practice.topicIds.length <= 3 &&
-      new Set(practice.topicIds).size === practice.topicIds.length && practice.topicIds.every(id => enrolledTopics.has(id)) &&
-      (practice.repairTopicId === undefined || enrolledTopics.has(practice.repairTopicId)),
+      new Set(practice.topicIds).size === practice.topicIds.length && practice.topicIds.every(id => topics.has(id)) &&
+      (practice.repairTopicId === undefined || topics.has(practice.repairTopicId)) &&
+      (practice.repairTopicIds === undefined || Array.isArray(practice.repairTopicIds) &&
+        new Set(practice.repairTopicIds).size === practice.repairTopicIds.length &&
+        practice.repairTopicIds.every(id => practice.topicIds.includes(id))) &&
+      ((practice.attempted === undefined && practice.correct === undefined) ||
+        Number.isInteger(practice.attempted) && practice.attempted! >= 0 && practice.attempted! <= 1000 &&
+        Number.isInteger(practice.correct) && practice.correct! >= 0 && practice.correct! <= practice.attempted!),
       "Invalid practice history or duplicate practice on the same day.");
-    dates.add(practice.date);
+    dates.add(key);
   }
 }
 

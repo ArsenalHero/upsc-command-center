@@ -19,6 +19,7 @@ import {
   round,
 } from "./date";
 import { attemptMCQs } from "./pyq";
+import { isRevisionPaused } from "./revision";
 export const emptyFilters = (): Filters => ({
   from: addDays(dateKey(), -29),
   to: dateKey(),
@@ -162,7 +163,8 @@ export function aggregate(
       activity: "Revision",
     });
   };
-  const revisions = data.revisions.filter((r) => revisionCheck(r, r.dueDate));
+  const revisions = data.revisions.filter((r) =>
+    (r.completedDate || !isRevisionPaused(data, r)) && revisionCheck(r, r.dueDate));
   const due = revisions.filter((r) => r.dueDate <= dateKey()),
     done = due.filter((r) => r.completedDate && r.completedDate <= to),
     onTime = done.filter((r) => r.completedDate <= r.dueDate);

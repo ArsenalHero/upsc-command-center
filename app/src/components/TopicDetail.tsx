@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { Edit3, Plus, BookOpen, RotateCcw } from "lucide-react";
+import { Check, Edit3, Plus, BookOpen, RotateCcw } from "lucide-react";
 import { useData } from "../hooks/useData";
 import { aggregate, emptyFilters } from "../utils/analytics";
 import { dateKey, addDays, prettyDate, number } from "../utils/date";
@@ -109,19 +109,25 @@ export function TopicDetail({
             </div>
           ))}
         </div>
+        <div className="button-group">
+        {next && <button type="button" className="btn primary" onClick={() => {
+          onClose();
+          setEditor({ collection: "revisions", record: next, revisionMode: "complete" });
+        }}><Check size={16} />Complete review</button>}
         <button
           className="btn secondary"
           onClick={() => {
             onClose();
             setEditor({
               collection: "revisions",
-              preset: { subjectId: topic.subjectId, topicId: id },
+              ...(next ? { record: next } : { preset: { subjectId: topic.subjectId, topicId: id } }),
             });
           }}
         >
           <Plus size={16} />
-          Schedule revision
+          {next ? "Reschedule review" : "Schedule revision"}
         </button>
+        </div>
         <ChartCard
           title="Recent study trend"
           description="Hours logged for this topic."

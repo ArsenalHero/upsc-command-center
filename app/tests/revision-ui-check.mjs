@@ -1,21 +1,33 @@
 import { build } from "esbuild";
 import { JSDOM, VirtualConsole } from "jsdom";
 import assert from "node:assert/strict";
+import { completeWelcome } from "./welcome-fixture.mjs";
 import { createEmptyData } from "../src/data/defaults.ts";
 import { addDays, dateKey, prettyDate } from "../src/utils/date.ts";
 import { validateData } from "../src/services/validation.ts";
 
 const built = await build({ entryPoints: ["src/main.tsx"], bundle: true, write: false, format: "iife", platform: "browser", target: "es2022", loader: { ".css": "empty" }, define: { "import.meta.env": JSON.stringify({ PROD: false, BASE_URL: "./" }) }, jsx: "automatic" });
-const messages = [], vc = new VirtualConsole();
-vc.on("jsdomError", e => { if (!String(e).includes("navigation")) messages.push(String(e)); });
+const errors = [], vc = new VirtualConsole();
+vc.on("jsdomError", e => { if (!String(e).includes("navigation")) errors.push(String(e)); });
 const key = "upsc-command-center:v1", today = dateKey(), seed = createEmptyData();
 seed.settings.setupCompleted = true;
-delete seed.settings.spacedRepetition;
-seed.revisions = seed.topics.slice(0,3).map((t,i) => ({ id: `review-${i+1}`, topicId: t.id, subjectId: t.subjectId, dueDate: today, completedDate: "", stage: "Revision 1", notes: "Recall from memory" }));
+seed.settings.prelimsDate = "";
+seed.settings.mainsDate = "";
+seed.settings.spacedRepetition = { enabled: false, mode: "preset", days: 7 };
+const first = seed.topics[0], second = seed.topics[1], third = seed.topics[2];
+const item = (id, topic, dueDate, completedDate = "") => ({ id, subjectId: topic.subjectId, topicId: topic.id, dueDate, completedDate, stage: "Revision 1", notes: "Recall from memory" });
+seed.revisions = [
+  item("legacy-completed", first, addDays(today, -3), addDays(today, -2)),
+  { ...item("legacy-followup", first, addDays(today, 1)), repeatOf: "legacy-completed", repetitionStep: 0 },
+  item("due", second, today), item("overdue", third, addDays(today, -1)),
+];
+const doms = [];
 function makeDOM(saved) {
   const dom = new JSDOM('<html><body><div id="root"></div></body></html>', { url: "https://example.test/upsc/#/revision", runScripts: "outside-only", pretendToBeVisual: true, virtualConsole: vc });
+  doms.push(dom);
   const w = dom.window;
-  w.localStorage.setItem(key, saved || JSON.stringify(seed));
+  w.localStorage.setItem(key, typeof saved === "string" ? saved : JSON.stringify(saved));
+  w.localStorage.setItem("upsc-guest-profile:v1", JSON.stringify({ name: "Revision learner" }));
   w.structuredClone = structuredClone;
   w.fetch = async () => ({ ok: true, json: async () => ({ url: "", publishableKey: "" }) });
   w.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
@@ -24,256 +36,194 @@ function makeDOM(saved) {
   w.HTMLDialogElement.prototype.showModal = function() { this.setAttribute("open", ""); };
   w.HTMLDialogElement.prototype.close = function() { this.removeAttribute("open"); };
   w.eval(built.outputFiles[0].text);
-  return { dom, w, data: () => JSON.parse(w.localStorage.getItem(key)) };
+  return { w, data: () => JSON.parse(w.localStorage.getItem(key)) };
 }
-let current = makeDOM(); const doms = [current.dom];
-const wait = (ms=30) => new Promise(resolve => setTimeout(resolve,ms));
+let current = makeDOM(seed);
+const wait = (ms=35) => new Promise(resolve => setTimeout(resolve,ms));
+const $ = selector => current.w.document.querySelector(selector);
 const text = () => current.w.document.body.textContent;
+async function until(predicate, message) {
+  for (let i=0;i<150;i++) { if (predicate()) return; await wait(); }
+  assert.ok(predicate(), message);
+}
 async function ready() {
-  for(let i=0;i<150;i++) { if(current.w.document.querySelector("h1")?.textContent === "Revision planner") return; await wait(); }
-  assert.fail("Revision page failed to load: "+text().slice(-1000));
+  await until(() => $("h1")?.textContent === "Revision planner", "Revision page did not render");
+  await completeWelcome(current.w);
 }
 async function click(label, scope=current.w.document) {
   const el = [...scope.querySelectorAll("button")].find(el => el.textContent.trim() === label || el.getAttribute("aria-label") === label);
-  assert.ok(el && !el.disabled,"Missing button: "+label); el.click(); await wait();
+  assert.ok(el && !el.disabled, "Missing button: "+label); el.click(); await wait();
 }
-async function radio(enabled) {
-  const el = current.w.document.querySelector(`[aria-label="Spaced repetition ${enabled ? "on" : "off"}"]`);
-  assert.ok(el); el.click(); await wait();
-}
-async function custom() {
-  current.w.document.querySelector('[aria-label="Custom repetition interval"]').click(); await wait();
+async function tab(label) {
+  const el = [...current.w.document.querySelectorAll('[role="tab"]')].find(el => el.textContent.trim().startsWith(label));
+  assert.ok(el, "Missing revision tab: "+label); el.click(); await wait();
 }
 async function setInput(el,value) {
-  assert.ok(el && !el.disabled); const w=current.w;
-  const prototype = el.tagName === "SELECT" ? w.HTMLSelectElement.prototype : el.tagName === "TEXTAREA" ? w.HTMLTextAreaElement.prototype : w.HTMLInputElement.prototype;
-  Object.getOwnPropertyDescriptor(prototype,"value").set.call(el,value);
+  assert.ok(el && !el.disabled, "Missing or disabled field");
+  const w=current.w;
+  const proto = el.tagName === "SELECT" ? w.HTMLSelectElement.prototype : el.tagName === "TEXTAREA" ? w.HTMLTextAreaElement.prototype : w.HTMLInputElement.prototype;
+  Object.getOwnPropertyDescriptor(proto,"value").set.call(el,String(value));
   el.dispatchEvent(new w.Event(el.tagName === "SELECT" ? "change" : "input",{bubbles:true})); await wait();
 }
-const interval = () => current.w.document.querySelector('[aria-label="Repetition interval in days"]');
-const agenda = () => current.w.document.querySelector(".revision-agenda");
+const dateInput = () => $('dialog[open] [aria-label="Next review date"]');
+const dialog = () => $("dialog.revision-editor[open]");
+const row = id => $(`[data-review-id="${id}"]`);
+const pending = topicId => current.data().revisions.filter(r => r.topicId === topicId && !r.completedDate);
+const chooseRating = async rating => { const field = dialog().querySelector(`input[value="${rating}"]`); assert.ok(field); field.click(); await wait(); };
+const chooseTopic = async topic => {
+  await setInput(dialog().querySelector('[aria-label="Revision subject"]'),topic.subjectId);
+  await setInput(dialog().querySelector('[aria-label="Revision topic"]'),topic.id);
+};
+
 try {
   await ready();
-  assert.equal(current.w.document.querySelector('[aria-label="Spaced repetition off"]').checked,true);
-  assert.equal(interval().disabled,true);
-  await radio(true); assert.equal(interval().disabled,true);
-  await custom(); await setInput(interval(),"0");
-  assert.equal(current.w.document.querySelector('.spaced-repetition button[type="submit"]').disabled,true);
-  assert.equal(current.data().settings.spacedRepetition,undefined);
-  await setInput(interval(),"7"); await click("Save settings");
-  assert.deepEqual(current.data().settings.spacedRepetition,{enabled:true,mode:"custom",days:7});
-  assert.match(text(),/Saved interval: 7 days/);
-
+  // The user's reported regression: a booked future follow-up is actionable
+  // immediately, including when the previous optional repeat switch was off.
+  assert.ok($('[aria-label="Next scheduled reviews"] [data-review-id="legacy-followup"]'));
+  await click("Complete",row("legacy-followup"));
+  assert.match(dialog().textContent,/Complete revision/);
+  await chooseRating("forgot");
+  assert.equal(dateInput().value,addDays(today,1));
+  await setInput(dialog().querySelector('[aria-label="Gaps to repair"]'),"Missed the key rule");
+  const before = current.w.localStorage.getItem(key);
   const originalSet = current.w.Storage.prototype.setItem;
   current.w.Storage.prototype.setItem = function(k,v) { if(k===key) throw Error("Storage quota full"); return originalSet.call(this,k,v); };
-  await click("Complete",agenda());
-  assert.equal(current.data().revisions[0].completedDate,""); assert.equal(current.data().revisions.length,3);
+  await click("Complete & schedule next",dialog());
+  assert.equal(current.w.localStorage.getItem(key),before);
+  assert.ok(dialog(),"Keep the result form open when storage fails");
+  assert.match(dialog().querySelector('[role="alert"]').textContent,/could not save/i);
   current.w.Storage.prototype.setItem = originalSet;
-  await click("Complete",agenda());
-  let repeated = current.data().revisions.find(r => r.repeatOf === "review-1");
-  assert.ok(repeated); assert.equal(repeated.dueDate,addDays(today,7));
-  assert.equal(current.data().revisions[0].completedDate,today); assert.equal(current.data().revisions.length,4);
-  assert.match(text(),/Next revision due/);
+  await click("Complete & schedule next",dialog());
+  assert.equal(dialog(),null);
+  assert.equal(current.data().revisions.find(r=>r.id==="legacy-followup").completedDate,today);
+  assert.equal(current.data().revisions.find(r=>r.id==="legacy-followup").review.rating,"forgot");
+  let next = pending(first.id)[0];
+  assert.equal(pending(first.id).length,1);
+  assert.equal(next.dueDate,addDays(today,1));
+  const receipt = $('[data-completed-id="legacy-followup"]');
+  assert.match(receipt.textContent,/Next review scheduled/);
+  assert.ok([...receipt.querySelectorAll("button")].some(b=>b.textContent.trim()==="Complete next"));
+  assert.ok(row(next.id).querySelector(".btn.primary"));
 
-  current = makeDOM(current.w.localStorage.getItem(key)); doms.push(current.dom); await ready();
-  assert.equal(current.w.document.querySelector('[aria-label="Custom repetition interval"]').checked,true);
-  assert.equal(interval().value,"7"); assert.equal(current.data().revisions.length,4);
-  const calendarDay = [...current.w.document.querySelectorAll(".calendar-day")].find(el => el.getAttribute("aria-label").startsWith(prettyDate(addDays(today,7),{day:"numeric",month:"long"})+","));
-  assert.ok(calendarDay); calendarDay.click(); await wait();
-  assert.match(agenda().textContent,/Spaced repetition/);
-  assert.match(agenda().textContent,new RegExp(seed.topics[0].name));
-  await radio(false); await click("Save settings");
-  assert.equal(current.data().revisions.length,4);
-  await click("Complete",agenda());
-  assert.equal(current.data().revisions.length,4);
-  assert.equal(current.data().revisions.find(r=>r.id===repeated.id).completedDate,today);
+  // A reload preserves the newly scheduled item, its date and its completion action.
+  current = makeDOM(current.w.localStorage.getItem(key)); await ready();
+  assert.ok(row(next.id));
+  await tab("All scheduled");
+  assert.ok(row(next.id).querySelector(".btn.primary"));
+  await click("Reschedule",row(next.id));
+  const override = addDays(today,35);
+  await setInput(dialog().querySelector('[aria-label="Scheduled review date"]'),override);
+  await click("Save schedule",dialog());
+  assert.equal(pending(first.id)[0].dueDate,override);
+  assert.ok(row(next.id).textContent.includes(prettyDate(override,{day:"numeric",month:"short",year:"numeric"})));
+  await click("Complete",row(next.id));
+  await chooseRating("recalled");
+  assert.match(dialog().textContent,/Same-day reinforcement/);
+  await setInput(dateInput(),addDays(today,6));
+  await click("Complete & schedule next",dialog());
+  next = pending(first.id)[0];
+  assert.equal(next.dueDate,addDays(today,6));
+  assert.equal(next.cycleStep,0);
+  assert.equal(pending(first.id).length,1);
+  assert.ok(row(next.id).querySelector(".btn.primary"));
 
-  await custom(); await setInput(interval(),"3"); await click("Save settings"); await click("Today");
-  await click("Complete",agenda());
-  repeated = current.data().revisions.find(r => r.repeatOf === "review-2");
-  assert.equal(repeated.dueDate,addDays(today,3)); assert.equal(current.data().revisions.length,5);
-  await click("Reschedule",agenda());
-  const dateLabel = [...current.w.document.querySelectorAll("dialog[open] label")].find(el=>el.querySelector("span")?.textContent==="Completed date (leave empty if pending)");
-  await setInput(dateLabel.querySelector("input"),today); await click("Save changes");
-  assert.equal(current.data().revisions.find(r => r.repeatOf === "review-3").dueDate,addDays(today,3));
-  assert.equal(current.data().revisions.length,6);
-  const completedRow = [...current.w.document.querySelectorAll(".record-table tbody tr")].find(el=>el.textContent.includes(seed.topics[0].name));
-  assert.ok(completedRow); await click("Edit Revision",completedRow); await click("Save changes");
-  assert.equal(current.data().revisions.length,6);
-  await radio(true); await click("Save settings");
-  assert.equal(current.data().settings.spacedRepetition.mode,"preset"); assert.equal(interval().disabled,true);
-  await click("Schedule revision");
-  let dialog = current.w.document.querySelector('dialog[open]');
-  const subject = [...dialog.querySelectorAll('label')].find(el=>el.querySelector('span')?.textContent.startsWith('Subject') && el.querySelector('select'));
-  await setInput(subject.querySelector('select'),seed.topics[3].subjectId);
-  const topic = [...dialog.querySelectorAll('label')].find(el=>el.querySelector('span')?.textContent.startsWith('Topic') && el.querySelector('select'));
-  await setInput(topic.querySelector('select'),seed.topics[3].id); await click("Save record");
-  const created = current.data().revisions.find(r=>r.topicId===seed.topics[3].id);
-  await click("Today"); await click("Complete",agenda());
-  assert.equal(current.data().revisions.find(r=>r.repeatOf===created.id).dueDate,addDays(today,1));
-  current = makeDOM(current.w.localStorage.getItem(key)); doms.push(current.dom); await ready();
-  assert.equal(current.w.document.querySelector('[aria-label="Spaced repetition on"]').checked,true);
-  assert.match(text(),/Saved preset: days 1, 7, 14, 30 and 90/);
-  const planner = () => current.w.document.querySelector(".adaptive-revision");
-  const inPlanner = selector => planner().querySelector(selector);
-  const bookInput = () => inPlanner(".adaptive-subject-form input:not([type=checkbox])");
-  const completionChecks = () => [...planner().querySelectorAll(".adaptive-completion input")];
-  const chooseTopic = async name => {
-    const label = [...planner().querySelectorAll(".adaptive-topic-checklist label")].find(el => el.textContent.trim().startsWith(name));
-    assert.ok(label, "Missing topic: "+name);
-    label.querySelector("input").click(); await wait();
+  // Scheduling another date reuses a topic's existing pending booking.
+  const fourth = seed.topics[3];
+  await click("Schedule revision",$(".page-header"));
+  assert.equal(dialog().querySelector('button[type="submit"]').disabled,true);
+  await chooseTopic(fourth);
+  await setInput(dialog().querySelector('[aria-label="Scheduled review date"]'),addDays(today,2));
+  await click("Save schedule",dialog());
+  const fourthId = pending(fourth.id)[0].id;
+  await click("Schedule revision",$(".page-header"));
+  await chooseTopic(fourth);
+  assert.match(dialog().textContent,/already has a review/);
+  await setInput(dialog().querySelector('[aria-label="Scheduled review date"]'),addDays(today,3));
+  await click("Save schedule",dialog());
+  assert.equal(pending(fourth.id).length,1);
+  assert.equal(pending(fourth.id)[0].id,fourthId);
+
+  const fifth = seed.topics[4];
+  await click("Log completed revision",$(".page-header")); await chooseTopic(fifth); await chooseRating("fluent");
+  assert.equal(dateInput().value,addDays(today,2));
+  await click("Complete & schedule next",dialog());
+  assert.equal(pending(fifth.id)[0].dueDate,addDays(today,2));
+  await tab("History");
+  assert.ok($('[aria-label="Completed today and next reviews"]')===null);
+  assert.match($(".rp-history").textContent,/Next review scheduled/);
+  assert.ok([...$(".rp-history").querySelectorAll("button")].some(b=>b.textContent.trim()==="Complete next"));
+
+  // The existing personal hierarchy and five-part completion checklist feed
+  // the same queue, instead of generating a disconnected daily schedule.
+  await tab("Subjects & settings");
+  await click("New subject");
+  const form = $(".adaptive-new-subject");
+  await setInput(form.querySelector("input"),"My revision subject");
+  await setInput(form.querySelector('input[placeholder="Title of your revision source"]'),"My revision book");
+  const checks = [...form.querySelectorAll(".adaptive-completion input")];
+  for(const checkbox of checks.slice(0,4)) { checkbox.click(); await wait(); }
+  assert.match(form.textContent,/Running4 of 5 done/);
+  await click("Create subject",form);
+  const subject = current.data().subjects.find(s=>s.name==="My revision subject");
+  assert.ok(subject);
+  await setInput($(".adaptive-add-chapter input"),"My chapter");
+  await click("Add chapter");
+  const chapter = $(".adaptive-chapter");
+  await click("Add topics",chapter);
+  await setInput(chapter.querySelector(".adaptive-add-topics textarea"),"First concept\nSecond concept");
+  chapter.querySelector(".adaptive-add-topics input[type=checkbox]").click(); await wait();
+  await click("Save new topics",chapter);
+  const topics = current.data().topics.filter(t=>t.subjectId===subject.id && t.parentId);
+  assert.equal(topics.length,2);
+  assert.equal(current.data().revisions.filter(r=>r.subjectId===subject.id).length,0);
+  await click("Start daily plan");
+  const review = pending(topics[0].id)[0];
+  assert.ok(review);
+  assert.equal(review.dueDate,today);
+  assert.match(row(review.id).textContent,/My revision book/);
+  await click("Complete",row(review.id));
+  assert.match(dialog().textContent,/Quick recall.*My revision book|My revision book.*Quick recall/);
+  await chooseRating("recalled");
+  assert.equal(dateInput().value,addDays(today,2));
+  await click("Complete & schedule next",dialog());
+  assert.equal(current.data().revisionPlan.subjects.find(s=>s.subjectId===subject.id).status,"running");
+  await tab("Subjects & settings");
+  const milestone = [...$(".adaptive-subject-form").querySelectorAll(".adaptive-completion input")][4];
+  assert.equal(milestone.checked,false);
+  milestone.click(); await wait();
+  await click("Save subject",$(".adaptive-subject-form"));
+  assert.equal(current.data().revisionPlan.subjects.find(s=>s.subjectId===subject.id).status,"completed");
+  await tab("Progress");
+  assert.match($(".rp-progress").textContent,/Completed subject/);
+  validateData(current.data());
+
+  // Import an old adaptive plan with two successful recall days, then log
+  // mixed practice and repair all selected topics through the real UI.
+  const practiceSeed = createEmptyData();
+  practiceSeed.settings.setupCompleted=true;
+  practiceSeed.settings.prelimsDate="";
+  const a=practiceSeed.topics[0], b=practiceSeed.topics.find(t=>t.subjectId!==a.subjectId&&practiceSeed.subjects.find(s=>s.id===t.subjectId).stage==="Both");
+  const started=addDays(today,-9);
+  practiceSeed.revisionPlan = {
+    startedOn:started,dailyMinutes:60,phase:"Prelims",
+    subjects:[a,b].map(t=>({subjectId:t.subjectId,status:"running",book:"Practice book"})),
+    topics:[a,b].map(t=>({topicId:t.id,addedOn:started})),
+    reviews:[a,b].flatMap(t=>[addDays(today,-5),addDays(today,-3)].map(date=>({topicId:t.id,date,rating:"recalled",interval:10,minutes:12,gap:""}))),
+    practice:[{kind:"pyq",date:addDays(today,-1),topicIds:[a.id],minutes:15,gap:""},{kind:"mock",date:addDays(today,-1),topicIds:[a.id],minutes:25,gap:""}],
   };
-  assert.ok(!inPlanner(".adaptive-week"));
-  await click("Set up daily plan", planner());
-  assert.equal(inPlanner(".adaptive-preferences button").disabled, true);
-  const running = seed.topics[0];
-  const completed = seed.topics.find(t => t.subjectId !== running.subjectId && seed.subjects.find(s => s.id === t.subjectId)?.stage === "Both");
-  assert.ok(completed);
-  await setInput(inPlanner(".adaptive-subject-select select"), running.subjectId);
-  await setInput(bookInput(), "My running subject book");
-  await click("Add subject to plan", planner()); await chooseTopic(running.name);
-  await click("Save topics", planner());
-  await setInput(inPlanner(".adaptive-subject-select select"), completed.subjectId);
-  assert.equal(bookInput().value, "");
-  await setInput(bookInput(), "My completed subject notes");
-  assert.equal(completionChecks().length, 5);
-  for (const checkbox of completionChecks().slice(0, 4)) { checkbox.click(); await wait(); }
-  assert.match(inPlanner(".adaptive-completion").textContent, /Running4 of 5 done/);
-  assert.equal(inPlanner(".adaptive-subject-form button").textContent, "Add subject to plan");
-  assert.equal(inPlanner(".adaptive-subject-form button").disabled, false);
-  await click("Add subject to plan", planner());
-  assert.equal(current.data().revisionPlan.subjects.find(s => s.subjectId === completed.subjectId).status, "running");
-  completionChecks()[4].click(); await wait();
-  assert.match(inPlanner(".adaptive-completion").textContent, /Completed5 of 5 done/);
-  await click("Save subject", planner());
-  assert.equal(current.data().revisionPlan.subjects.find(s => s.subjectId === completed.subjectId).status, "completed");
-  await chooseTopic(completed.name);
-  await click("Save topics", planner());
-  assert.equal(current.data().revisionPlan.startedOn, "");
-  await click("Start daily plan", planner());
-  assert.equal(current.data().revisionPlan.startedOn, today);
-  assert.match(planner().textContent, /Running subject.*My running subject book/);
-  assert.match(planner().textContent, /Completed subject.*My completed subject notes/);
-  assert.match(planner().textContent, /PYQ practice/);
-  assert.match(inPlanner('a[href*="revision="]').getAttribute("href"), /\/pyqs\?revision=/);
-  assert.equal(planner().querySelectorAll(".adaptive-week button").length, 7);
-  await click("Start recall for "+running.name, planner());
-  inPlanner('input[value="forgot"]').click(); await wait();
-  await setInput(inPlanner(".adaptive-session-form input:not([type=radio])"), "Review the definition");
-  current.w.Storage.prototype.setItem = function(k,v) { if(k===key) throw Error("Storage quota full"); return originalSet.call(this,k,v); };
-  await click("Save recall", planner());
-  assert.equal(current.data().revisionPlan.reviews.length, 0);
-  current.w.Storage.prototype.setItem = originalSet;
-  await click("Save recall", planner());
-  assert.equal(current.data().revisionPlan.reviews[0].interval, 1);
-  assert.ok(inPlanner(".adaptive-next-recalls").textContent.includes(`Next due ${prettyDate(addDays(today, 1))}`));
-  await click("Log practice", planner());
-  await setInput(inPlanner(".adaptive-session-form select"), running.id);
-  await setInput(inPlanner(".adaptive-session-form input"), "Retest a guessed question");
-  await click("Save practice", planner());
-  assert.equal(current.data().revisionPlan.practice[0].repairTopicId, running.id);
-  current = makeDOM(current.w.localStorage.getItem(key)); doms.push(current.dom); await ready();
-  assert.ok(inPlanner(".adaptive-next-recalls").textContent.includes(`Next due ${prettyDate(addDays(today, 1))}`));
-  const nextDay = inPlanner(".adaptive-week button:nth-child(2)");
-  assert.ok(nextDay); nextDay.click(); await wait();
-  assert.match(planner().textContent, /Practice follow-up/);
-  assert.match(planner().textContent, /Retest a guessed question/);
-  await click("Activity", planner());
-  assert.match(planner().textContent, /Forgot.*next recall set/);
-  assert.match(planner().textContent, /Retest a guessed question/);
-  await click("Subjects & settings", planner());
-  await setInput(inPlanner(".adaptive-subject-select select"), completed.subjectId);
-  assert.ok(completionChecks().every(input => input.checked));
-  completionChecks()[3].click(); await wait();
-  await click("Save subject", planner());
-  assert.equal(current.data().revisionPlan.subjects.find(s => s.subjectId === completed.subjectId).status, "running");
-  assert.equal(current.data().revisionPlan.reviews.length, 1);
-  current = makeDOM(); doms.push(current.dom); await ready();
-  await click("Set up daily plan", planner());
-  await click("New subject", planner());
-  const field = (title, selector = "input") => [...planner().querySelectorAll("label")]
-    .find(label => label.textContent.trim().startsWith(title))?.querySelector(selector);
-  await setInput(field("Subject name"), "My polity revision");
-  await setInput(field("Book or notes"), "Personal reference");
-  await click("Create subject", planner());
-  await setInput(field("Chapter name"), "Parliamentary procedure");
-  await click("Add chapter", planner());
-  const chapter = inPlanner(".adaptive-chapter");
-  assert.equal(chapter.open, true);
-  await click("Add topics", chapter);
-  await setInput(field("Topic names", "textarea"), "Motions\nQuestions");
-  await click("Save new topics", chapter);
-  await click("Log completed revision", inPlanner(".adaptive-completion"));
-  const subjectLog = current.w.document.querySelector('dialog[open]');
-  assert.equal(subjectLog.querySelector('input[name="completedDate"]').value, today);
-  await click("Cancel", subjectLog);
-  assert.match(chapter.textContent, /0 of 2 topics ready/);
-  assert.equal(inPlanner(".adaptive-preferences button").disabled, true);
-  const [chapterSettings, motionsSettings] = chapter.querySelectorAll(".adaptive-topic-source");
-  chapterSettings.querySelector("summary").click(); await wait();
-  await setInput(field("Chapter book"), "Procedure handbook");
-  await setInput(field("Pages or section"), "pp. 15–20");
-  await click("Save chapter details", chapterSettings);
-  motionsSettings.querySelector("summary").click(); await wait();
-  await setInput(motionsSettings.querySelector("textarea"), "Which motion needs notice?");
-  motionsSettings.querySelector('input[type="checkbox"]').click(); await wait();
-  await click("Save topic details", motionsSettings);
-  assert.match(chapter.textContent, /1 of 2 topics ready/);
-  await click("Start daily plan", planner());
-  const recall = planner().querySelector(".adaptive-session:not(.adaptive-practice)");
-  assert.match(recall.textContent, /Motions.*My polity revision · Parliamentary procedure.*Procedure handbook · pp. 15–20/);
-  await click("Start recall for Motions", planner());
-  assert.match(recall.textContent, /Which motion needs notice/);
-  inPlanner('input[value="forgot"]').click(); await wait();
-  await click("Save recall", planner());
-  await click("Progress", planner());
-  assert.match(inPlanner(".adaptive-progress-totals").textContent, /Needs attention1.*0 of 1/);
-  await setInput(field("Show", "select"), "attention");
-  assert.match(inPlanner(".adaptive-progress-list").textContent, /Motions.*Forgot/);
-  await click(`Open the plan for Motions on ${prettyDate(addDays(today, 1))}`, planner());
-  assert.match(inPlanner(".adaptive-day").textContent, /Motions/);
-  await click("Subjects & settings", planner());
-  field("Set minutes by weekday").click(); await wait();
-  const weekday = prettyDate(today, { weekday: "long" });
-  const todayMinutes = () => inPlanner(`input[aria-label="${weekday} minutes"]`);
-  await setInput(todayMinutes(), "0");
-  await setInput(field("Days between PYQ sessions"), "4");
-  await setInput(field("Days between mocks"), "8");
-  await click("Save plan settings", planner());
-  assert.deepEqual(current.data().revisionPlan.practiceCadence, { pyq: 4, mock: 8 });
-  await click("Daily plan", planner());
-  const todayButton = inPlanner('.adaptive-week button[aria-label^="Today,"]');
-  assert.match(todayButton.getAttribute("aria-label"), /rest day/);
-  todayButton.click(); await wait();
-  assert.match(inPlanner(".adaptive-day").textContent, /Scheduled rest day/);
-  await click("Following 7 days", planner());
-  assert.equal(planner().querySelectorAll(".adaptive-week button").length, 7);
-  assert.equal(inPlanner('.adaptive-week button[aria-label^="Today,"]'), null);
-  current = makeDOM(current.w.localStorage.getItem(key)); doms.push(current.dom); await ready();
-  await click("Subjects & settings", planner());
-  assert.equal(todayMinutes().value, "0");
-  assert.equal(field("Days between mocks").value, "8");
-
-  current = makeDOM(); doms.push(current.dom); await ready();
-  await click("Log completed revision");
-  const completedForm = current.w.document.querySelector('dialog[open]');
-  const completedTopic = seed.topics[3];
-  const dialogSelect = name => [...completedForm.querySelectorAll("label")]
-    .find(label => label.querySelector("span")?.textContent.startsWith(name))?.querySelector("select");
-  await setInput(dialogSelect("Subject"), completedTopic.subjectId);
-  await setInput(dialogSelect("Topic"), completedTopic.id);
-  assert.ok(completedForm.textContent.includes(`Suggested next revision ${prettyDate(addDays(today, 1))}`));
-  await click("Save record", completedForm);
-  assert.ok(text().includes(`Suggested next revision ${prettyDate(addDays(today, 1))}`));
-  const loggedManual = current.data().revisions.find(r => r.topicId === completedTopic.id);
-  assert.equal(loggedManual.completedDate, today);
-  assert.equal(current.data().revisions.length, seed.revisions.length + 1);
-  current = makeDOM(current.w.localStorage.getItem(key)); doms.push(current.dom); await ready();
-  await click("Completed", agenda());
-  assert.ok(agenda().textContent.includes(`Suggested next revision ${prettyDate(addDays(today, 1))}`));
-  await click("Schedule follow-up", agenda());
-  assert.equal(current.data().revisions.find(r => r.repeatOf === loggedManual.id).dueDate, addDays(today, 1));
-  assert.ok(agenda().textContent.includes(`Next revision due ${prettyDate(addDays(today, 1))}`));
-  validateData(current.data()); assert.deepEqual(messages,[]);
-  console.log("Revision UI passed: manual and adaptive scheduling, persistent next dates, completion checklist shortcut, suggestions with repeats off, one-click follow-up, practice saves, reload and revision settings.");
+  current = makeDOM(practiceSeed); await ready();
+  assert.match($(".rp-practice-card").textContent,/Mixed/);
+  await click("Log practice",$(".rp-practice-card"));
+  for(const box of dialog().querySelectorAll('.rp-practice-repairs input')) { box.click(); await wait(); }
+  await setInput(dialog().querySelector("textarea"),"Distinguish the concepts");
+  await click("Save practice",dialog());
+  assert.equal(current.data().revisionPlan.practice.at(-1).kind,"mixed");
+  assert.equal(current.data().revisionPlan.practice.at(-1).repairTopicIds.length,2);
+  assert.equal(pending(a.id)[0].dueDate,addDays(today,1));
+  assert.equal(pending(b.id)[0].dueDate,addDays(today,1));
+  assert.equal(pending(a.id)[0].repair,"Distinguish the concepts");
+  assert.equal(current.data().revisionPlan.reviews.length,0);
+  validateData(current.data());
+  assert.deepEqual(errors,[]);
+  console.log("Revision UI passed: legacy follow-up completion, atomic failure/retry, reload, future and early completion, date overrides, deduplicated booking, personal hierarchy, subject milestones, mixed practice and repair schedule.");
 } finally { for(const dom of doms) dom.window.close(); }

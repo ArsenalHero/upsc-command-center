@@ -49,6 +49,7 @@ import { BrandMark } from "./BrandMark";
 import { AppearanceSettings } from "./AppearanceSettings";
 import { useToday } from "../hooks/useToday";
 import { currentPage, matchingPages } from "../utils/workspaceUX";
+import { pendingRevisions } from "../utils/revision";
 export const navigation = [
   { label: "Dashboard", path: "/", icon: LayoutDashboard, group: "WORKSPACE" },
   {
@@ -183,7 +184,7 @@ function WorkspaceNavigation({ mobile = false, onNavigate, onExam }: { mobile?: 
   const { data } = useData(), sync = useWorkspaceSync(), today = useToday();
   const [query, setQuery] = useState("");
   const visible = matchingPages(navigation, query);
-  const due = data.revisions.filter(r => !r.completedDate && r.dueDate <= today).length;
+  const due = pendingRevisions(data).filter(r => r.dueDate <= today).length;
   return <>
     <div className="brand"><span className="brand-icon"><BrandMark /></span><div><strong>UPSC</strong><small>COMMAND CENTER</small></div></div>
     <button type="button" className="workspace-label" aria-label="Choose personal workspace exam" onClick={onExam}><span>Personal workspace</span><strong title={workspaceExamLabel(data.settings)}>{workspaceExamLabel(data.settings)}</strong><ChevronRight size={13} /></button>
